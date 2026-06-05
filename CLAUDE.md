@@ -32,6 +32,7 @@ SPECIFY → DESIGN → TASKS → EXECUTE
 │   └── skills/              ← conhecimento reutilizável para o agente
 │       ├── ffmpeg.md
 │       ├── mqtt.md
+        |__ pipeline.md
 │       └── typescript.md
 ├── .specs/
 │   ├── project/
