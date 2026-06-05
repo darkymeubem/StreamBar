@@ -1,5 +1,6 @@
 import { TVState } from '../types/index';
 import { telemetryBus } from './bus';
+import { insertEvent } from './db';
 
 const TIMEOUT_MS = Number(process.env.TV_OFFLINE_TIMEOUT_MS ?? '15000');
 
@@ -35,6 +36,7 @@ export function upsert(
     store.set(id, offline);
     timers.delete(id);
     telemetryBus.emit('tv:offline', { id });
+    void insertEvent(id, 'tv:offline');
     console.log(`[${new Date().toISOString()}] [TVStore] ${id} offline (timeout ${TIMEOUT_MS}ms)`);
   }, TIMEOUT_MS);
 

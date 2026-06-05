@@ -1,6 +1,7 @@
 import mqtt from 'mqtt';
 import { upsert } from './tv-store';
 import { telemetryBus } from './bus';
+import { insertMetric, insertEvent } from './db';
 import { MqttStatusPayload, MqttMetricsPayload } from '../types/index';
 
 const BROKER_URL = process.env.MQTT_BROKER ?? 'mqtt://localhost:1883';
@@ -34,12 +35,17 @@ class MqttService {
 
         if (type === 'status') {
           const p = data as MqttStatusPayload;
+          const wasOnline = upsert(id, {}).status === 'online';
           const state = upsert(id, { status: 'online', isStreaming: Boolean(p.isStreaming) });
           telemetryBus.emit('tv:update', state);
+          if (!wasOnline) void insertEvent(id, 'tv:online');
         } else if (type === 'metrics') {
           const p = data as MqttMetricsPayload;
-          const state = upsert(id, { cpu: Number(p.cpu), temperature: Number(p.temperature) });
+          const cpu = Number(p.cpu);
+          const temperature = Number(p.temperature);
+          const state = upsert(id, { cpu, temperature });
           telemetryBus.emit('tv:update', state);
+          void insertMetric(id, cpu, temperature);
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
