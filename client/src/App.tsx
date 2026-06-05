@@ -26,25 +26,22 @@ export default function App() {
   return (
     <div className="min-h-full flex flex-col bg-bg">
       {/* Header */}
-      <header className="border-b border-[#1A1530] px-5 h-14 flex items-center justify-between shrink-0 sticky top-0 z-10 bg-bg">
+      <header className="bg-surface border-b border-border px-5 h-14 flex items-center justify-between shrink-0 sticky top-0 z-10"
+              style={{ boxShadow: '0 1px 0 #E0D9F5' }}>
         <div className="flex items-center gap-6">
-          <span className="font-sans font-extrabold text-lg tracking-tight text-white shrink-0">
+          <span className="font-sans font-extrabold text-lg tracking-tight text-text shrink-0">
             Stream<span className="text-purple">Bar</span>
           </span>
 
           {/* Tabs — desktop */}
           <nav className="hidden sm:flex items-center gap-0.5">
             {TABS.map(t => (
-              <button
-                key={t.id}
-                onClick={() => setTab(t.id)}
-                className={[
-                  'px-4 py-1.5 rounded-lg text-sm font-medium transition-all duration-150',
+              <button key={t.id} onClick={() => setTab(t.id)}
+                className={['px-4 py-1.5 rounded-lg text-sm font-semibold transition-all duration-150',
                   tab === t.id
-                    ? 'bg-purple-dim text-purple-bright'
-                    : 'text-[#5A4D78] hover:text-[#9B8BBE] hover:bg-[#140F22]',
-                ].join(' ')}
-              >
+                    ? 'bg-purple-dim text-purple'
+                    : 'text-muted hover:text-text hover:bg-surface-2',
+                ].join(' ')}>
                 {t.label}
               </button>
             ))}
@@ -59,8 +56,8 @@ export default function App() {
             </span>
           )}
           <div className="flex items-center gap-1.5">
-            <span className={['w-1.5 h-1.5 rounded-full', connected ? 'bg-green animate-dot_pulse' : 'bg-[#3A2F5A]'].join(' ')} />
-            <span className={`text-xs font-mono hidden sm:inline ${connected ? 'text-green' : 'text-[#5A4D78]'}`}>
+            <span className={['w-1.5 h-1.5 rounded-full', connected ? 'bg-green animate-dot_pulse' : 'bg-[#D0C8E8]'].join(' ')} />
+            <span className={`text-xs font-mono hidden sm:inline ${connected ? 'text-green' : 'text-muted'}`}>
               {connected ? 'Conectado' : 'Offline'}
             </span>
           </div>
@@ -68,18 +65,12 @@ export default function App() {
       </header>
 
       {/* Mobile tabs */}
-      <nav className="sm:hidden flex border-b border-[#1A1530] overflow-x-auto shrink-0">
+      <nav className="sm:hidden flex bg-surface border-b border-border overflow-x-auto shrink-0">
         {TABS.map(t => (
-          <button
-            key={t.id}
-            onClick={() => setTab(t.id)}
-            className={[
-              'flex-1 min-w-max px-4 py-3 text-xs font-semibold transition-all',
-              tab === t.id
-                ? 'text-purple-bright border-b-2 border-purple'
-                : 'text-[#5A4D78]',
-            ].join(' ')}
-          >
+          <button key={t.id} onClick={() => setTab(t.id)}
+            className={['flex-1 min-w-max px-4 py-3 text-xs font-semibold transition-all',
+              tab === t.id ? 'text-purple border-b-2 border-purple' : 'text-muted',
+            ].join(' ')}>
             {t.label}
           </button>
         ))}
