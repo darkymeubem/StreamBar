@@ -1,121 +1,71 @@
 import type { TVState } from '../types';
 
-interface Props {
-  tv: TVState;
-}
-
-function MetricBar({ value, max, colorFn }: { value: number; max: number; colorFn: (v: number) => string }) {
+function Bar({ value, max, color }: { value: number; max: number; color: string }) {
   const pct = Math.min(100, Math.round((value / max) * 100));
   return (
-    <div className="h-1 bg-border rounded-full overflow-hidden">
-      <div
-        className="h-full rounded-full transition-all duration-500"
-        style={{ width: `${pct}%`, backgroundColor: colorFn(value) }}
-      />
+    <div className="h-[3px] rounded-full bg-[#252525] overflow-hidden">
+      <div className="h-full rounded-full transition-all duration-700" style={{ width: `${pct}%`, backgroundColor: color }} />
     </div>
   );
 }
 
-function cpuColor(v: number) {
-  if (v >= 85) return '#EF4444';
-  if (v >= 70) return '#F59E0B';
-  return '#22C55E';
+function metricColor(v: number, warn: number, crit: number) {
+  if (v >= crit) return '#E52222';
+  if (v >= warn) return '#F59E0B';
+  return '#4ADE80';
 }
 
-function tempColor(v: number) {
-  if (v >= 75) return '#EF4444';
-  if (v >= 60) return '#F59E0B';
-  return '#22C55E';
-}
-
-export function TVCard({ tv }: Props) {
-  const isOnline = tv.status === 'online';
-  const isStreaming = tv.isStreaming && isOnline;
+export function TVCard({ tv }: { tv: TVState }) {
+  const online    = tv.status === 'online';
+  const streaming = tv.isStreaming && online;
 
   return (
-    <div
-      className={[
-        'card p-4 flex flex-col gap-3 transition-all duration-500 select-none',
-        isOnline ? '' : 'opacity-50',
-        isStreaming ? 'animate-glow' : '',
-      ].join(' ')}
-      style={isStreaming ? { borderColor: 'rgba(34,197,94,0.5)' } : undefined}
-    >
+    <div className={['card p-4 flex flex-col gap-4 transition-all duration-400', !online ? 'opacity-40' : ''].join(' ')}>
       {/* Header */}
       <div className="flex items-center justify-between">
-        <span className="font-display text-sm font-bold text-[#E2E8F0] uppercase tracking-widest">
-          {tv.id}
-        </span>
+        <span className="font-sans font-semibold text-sm text-white uppercase tracking-wide">{tv.id}</span>
         <div className="flex items-center gap-1.5">
-          <span
-            className={[
-              'inline-block w-2 h-2 rounded-full',
-              isOnline ? 'bg-green animate-pulse_dot' : 'bg-red',
-            ].join(' ')}
-          />
-          <span
-            className={`text-[10px] font-mono uppercase ${isOnline ? 'text-green' : 'text-red'}`}
-          >
-            {tv.status}
+          <span className={['w-1.5 h-1.5 rounded-full', online ? 'bg-[#4ADE80] animate-dot_pulse' : 'bg-[#3A3A3A]'].join(' ')} />
+          <span className={`text-[11px] font-mono ${online ? 'text-[#4ADE80]' : 'text-[#555]'}`}>
+            {online ? 'Online' : 'Offline'}
           </span>
         </div>
       </div>
 
-      {/* Streaming badge */}
-      <div>
-        {isStreaming ? (
-          <span className="inline-flex items-center gap-1 text-[10px] font-mono bg-green/10 text-green border border-green/30 rounded px-2 py-0.5">
-            <span className="inline-block w-1.5 h-1.5 rounded-full bg-green animate-pulse_dot" />
-            AO VIVO
-          </span>
-        ) : (
-          <span className="text-[10px] font-mono text-[#3A4556] uppercase tracking-wider">
-            Sem sinal
-          </span>
-        )}
-      </div>
+      {/* Live badge */}
+      {streaming ? (
+        <span className="inline-flex items-center gap-1.5 self-start
+                         bg-[rgba(229,34,34,0.15)] border border-[rgba(229,34,34,0.35)]
+                         text-[#E52222] text-[11px] font-sans font-semibold uppercase tracking-widest
+                         rounded-md px-2.5 py-1 animate-live_ring">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#E52222] animate-dot_pulse" />
+          Ao Vivo
+        </span>
+      ) : (
+        <span className="text-[11px] text-[#3A3A3A] font-mono uppercase tracking-wider">Sem sinal</span>
+      )}
 
       {/* Metrics */}
-      <div className="flex flex-col gap-2">
-        {tv.cpu !== null ? (
-          <div className="flex flex-col gap-1">
-            <div className="flex justify-between items-center">
-              <span className="text-[10px] text-[#64748B] uppercase tracking-wider">CPU</span>
-              <span
-                className="text-[11px] font-mono font-medium"
-                style={{ color: cpuColor(tv.cpu) }}
-              >
-                {tv.cpu}%
-              </span>
-            </div>
-            <MetricBar value={tv.cpu} max={100} colorFn={cpuColor} />
+      <div className="flex flex-col gap-3 pt-3 border-t border-[#1F1F1F]">
+        <div className="flex flex-col gap-1.5">
+          <div className="flex justify-between text-[11px]">
+            <span className="text-[#555] font-mono uppercase tracking-wider">CPU</span>
+            {tv.cpu !== null
+              ? <span className="font-mono font-medium" style={{ color: metricColor(tv.cpu, 70, 85) }}>{tv.cpu}%</span>
+              : <span className="text-[#333] font-mono">—</span>}
           </div>
-        ) : (
-          <div className="flex justify-between">
-            <span className="text-[10px] text-[#3A4556] uppercase tracking-wider">CPU</span>
-            <span className="text-[10px] text-[#3A4556]">—</span>
-          </div>
-        )}
+          {tv.cpu !== null && <Bar value={tv.cpu} max={100} color={metricColor(tv.cpu, 70, 85)} />}
+        </div>
 
-        {tv.temperature !== null ? (
-          <div className="flex flex-col gap-1">
-            <div className="flex justify-between items-center">
-              <span className="text-[10px] text-[#64748B] uppercase tracking-wider">TEMP</span>
-              <span
-                className="text-[11px] font-mono font-medium"
-                style={{ color: tempColor(tv.temperature) }}
-              >
-                {tv.temperature}°C
-              </span>
-            </div>
-            <MetricBar value={tv.temperature} max={90} colorFn={tempColor} />
+        <div className="flex flex-col gap-1.5">
+          <div className="flex justify-between text-[11px]">
+            <span className="text-[#555] font-mono uppercase tracking-wider">Temp</span>
+            {tv.temperature !== null
+              ? <span className="font-mono font-medium" style={{ color: metricColor(tv.temperature, 60, 75) }}>{tv.temperature}°C</span>
+              : <span className="text-[#333] font-mono">—</span>}
           </div>
-        ) : (
-          <div className="flex justify-between">
-            <span className="text-[10px] text-[#3A4556] uppercase tracking-wider">TEMP</span>
-            <span className="text-[10px] text-[#3A4556]">—</span>
-          </div>
-        )}
+          {tv.temperature !== null && <Bar value={tv.temperature} max={90} color={metricColor(tv.temperature, 60, 75)} />}
+        </div>
       </div>
     </div>
   );
