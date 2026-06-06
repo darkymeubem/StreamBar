@@ -93,12 +93,21 @@ def get_temperature() -> float | None:
     return None
 
 
+def _mpv_running() -> bool:
+    """Retorna True se já existe um processo mpv rodando."""
+    result = subprocess.run(["pgrep", "--exact", "mpv"], capture_output=True)
+    return result.returncode == 0
+
+
 def handle_command(payload: dict) -> None:
     action = payload.get("action")
     if action == "stop":
-        subprocess.run(["pkill", "-f", "mpv"], check=False)
+        subprocess.run(["pkill", "--exact", "mpv"], check=False)
         log.info("mpv encerrado por comando remoto")
     elif action == "start":
+        if _mpv_running():
+            log.info("mpv já está rodando — comando start ignorado")
+            return
         subprocess.Popen(
             ["mpv", STREAM_URL, "--demuxer-max-bytes=500K", "--fullscreen"],
             stdout=subprocess.DEVNULL,

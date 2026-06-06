@@ -1,6 +1,7 @@
 import { spawn, ChildProcess } from "child_process";
 import os from "os";
 import { StatusResponse } from "../types/index";
+import { telemetryBus } from "./bus";
 
 const STREAM_OUTPUT =
   process.env.STREAM_OUTPUT ?? "tcp://0.0.0.0:1234?listen";
@@ -13,10 +14,12 @@ const ENCODE_ARGS = [
   "-f", "mpegts",
 ];
 
+const MAX_CRASHES      = 3;
+const RESTART_DELAY_MS = 3000;
+
 function timestamp(): string {
   return new Date().toISOString();
 }
-
 
 interface OEmbedResponse {
   title?: string;
@@ -46,35 +49,50 @@ class FFmpegService {
   private currentTitle: string | null = null;
   private currentThumbnail: string | null = null;
   private startTime: Date | null = null;
+  private crashCount = 0;
+
+  private clearState(): void {
+    this.currentType      = null;
+    this.currentUrl       = null;
+    this.currentTitle     = null;
+    this.currentThumbnail = null;
+    this.startTime        = null;
+    this.crashCount       = 0;
+  }
+
+  private scheduleRestart(): void {
+    const url  = this.currentUrl!;
+    const type = this.currentType!;
+    console.log(
+      `[${timestamp()}] [FFmpegService] crash detectado — restart em ${RESTART_DELAY_MS}ms (tentativa ${this.crashCount}/${MAX_CRASHES})`
+    );
+    setTimeout(() => {
+      if (this.currentUrl !== url) return; // stream trocou durante o delay
+      if (type === "youtube") this.startYouTube(url);
+      else                    this.startIPTV(url);
+    }, RESTART_DELAY_MS);
+  }
 
   stopStream(): void {
     if (this.ytdlpProcess) {
       this.ytdlpProcess.kill("SIGTERM");
       this.ytdlpProcess = null;
     }
-
     if (this.ffmpegProcess) {
       this.ffmpegProcess.kill("SIGTERM");
-      this.ffmpegProcess = null;
+      // não nulifica aqui — o close handler detecta via signal e limpa
     }
-
-    this.currentType = null;
-    this.currentUrl = null;
-    this.currentTitle = null;
-    this.currentThumbnail = null;
-    this.startTime = null;
-
+    this.clearState();
     console.log(`[${timestamp()}] [FFmpegService] stream parado`);
   }
 
   startYouTube(url: string): void {
     this.stopStream();
 
-    const ytdlp = spawn("yt-dlp", ["--js-runtimes", "node", "-o", "-", "-f", "best[ext=mp4]/best", url], { cwd: os.tmpdir() });
+    const ytdlp  = spawn("yt-dlp", ["--js-runtimes", "node", "-o", "-", "-f", "best[ext=mp4]/best", url], { cwd: os.tmpdir() });
     const ffmpeg = spawn("ffmpeg", ["-i", "pipe:0", ...ENCODE_ARGS, STREAM_OUTPUT]);
+    const thisFFmpeg = ffmpeg; // referência local para detectar handler stale
 
-    // Pipe yt-dlp stdout into ffmpeg stdin
-    // Registrar erro no stdin antes do pipe para absorver EPIPE quando ffmpeg fechar
     if (ytdlp.stdout && ffmpeg.stdin) {
       ffmpeg.stdin.on("error", (err: Error) => {
         if ((err as NodeJS.ErrnoException).code !== "EPIPE") {
@@ -85,67 +103,64 @@ class FFmpegService {
     }
 
     ytdlp.on("close", (code: number | null) => {
-      console.log(
-        `[${timestamp()}] [FFmpegService] yt-dlp encerrou com código ${code}`
-      );
+      console.log(`[${timestamp()}] [FFmpegService] yt-dlp encerrou com código ${code}`);
       this.ytdlpProcess = null;
-
-      // Vídeo terminou naturalmente — encerra FFmpeg e limpa estado
       if (code === 0 && this.ffmpegProcess) {
         console.log(`[${timestamp()}] [FFmpegService] vídeo concluído — encerrando stream`);
         this.ffmpegProcess.kill("SIGTERM");
-        this.ffmpegProcess = null;
-        this.currentType = null;
-        this.currentUrl = null;
-        this.currentTitle = null;
-        this.currentThumbnail = null;
-        this.startTime = null;
       }
     });
 
     ytdlp.on("error", (err: Error) => {
-      console.error(
-        `[${timestamp()}] [FFmpegService] [ERRO] -> yt-dlp: ${err.message}`
-      );
+      console.error(`[${timestamp()}] [FFmpegService] [ERRO] -> yt-dlp: ${err.message}`);
     });
 
-    ffmpeg.on("close", (code: number | null) => {
-      console.log(
-        `[${timestamp()}] [FFmpegService] ffmpeg (YouTube) encerrou com código ${code}`
-      );
-      // Garantir que yt-dlp também seja encerrado para não deixar processo zumbi
+    ffmpeg.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
+      if (this.ffmpegProcess !== thisFFmpeg) return; // handler stale
+      this.ffmpegProcess = null;
+
+      console.log(`[${timestamp()}] [FFmpegService] ffmpeg (YouTube) encerrou — code=${code} signal=${signal}`);
+
       if (this.ytdlpProcess) {
         this.ytdlpProcess.kill("SIGTERM");
         this.ytdlpProcess = null;
       }
-      this.ffmpegProcess = null;
-      this.currentType = null;
-      this.currentUrl = null;
-      this.startTime = null;
+
+      // Kill manual (SIGTERM) ou fim natural (code 0): limpa estado, não reinicia
+      if (signal !== null || code === 0) {
+        this.clearState();
+        return;
+      }
+
+      // Crash inesperado (code !== 0 e signal === null)
+      if (this.currentUrl && this.crashCount < MAX_CRASHES) {
+        this.crashCount++;
+        this.scheduleRestart();
+      } else {
+        console.error(`[${timestamp()}] [FFmpegService] máximo de restarts atingido — stream encerrado`);
+        telemetryBus.emit("stream:error", { reason: "ffmpeg_crash_limit" });
+        this.clearState();
+      }
     });
 
     ffmpeg.on("error", (err: Error) => {
-      console.error(
-        `[${timestamp()}] [FFmpegService] [ERRO] -> ffmpeg (YouTube): ${err.message}`
-      );
+      console.error(`[${timestamp()}] [FFmpegService] [ERRO] -> ffmpeg (YouTube): ${err.message}`);
     });
 
-    this.ytdlpProcess = ytdlp;
-    this.ffmpegProcess = ffmpeg;
-    this.currentType = "youtube";
-    this.currentUrl = url;
-    this.currentTitle = null;
+    this.ytdlpProcess    = ytdlp;
+    this.ffmpegProcess   = ffmpeg;
+    this.currentType     = "youtube";
+    this.currentUrl      = url;
+    this.currentTitle    = null;
     this.currentThumbnail = null;
-    this.startTime = new Date();
+    this.startTime       = new Date();
 
     fetchYouTubeMeta(url).then(({ title, thumbnail }) => {
       if (title)     { this.currentTitle     = title;     console.log(`[${timestamp()}] [FFmpegService] título: ${title}`); }
       if (thumbnail) { this.currentThumbnail = thumbnail; }
     });
 
-    console.log(
-      `[${timestamp()}] [FFmpegService] iniciando stream YouTube — url: ${url}`
-    );
+    console.log(`[${timestamp()}] [FFmpegService] iniciando stream YouTube — url: ${url}`);
   }
 
   startIPTV(url: string): void {
@@ -159,46 +174,55 @@ class FFmpegService {
       ...ENCODE_ARGS,
       STREAM_OUTPUT,
     ]);
+    const thisFFmpeg = ffmpeg;
 
-    ffmpeg.on("close", (code: number | null) => {
-      console.log(
-        `[${timestamp()}] [FFmpegService] ffmpeg (IPTV) encerrou com código ${code}`
-      );
+    ffmpeg.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
+      if (this.ffmpegProcess !== thisFFmpeg) return;
       this.ffmpegProcess = null;
-      this.currentType = null;
-      this.currentUrl = null;
-      this.startTime = null;
+
+      console.log(`[${timestamp()}] [FFmpegService] ffmpeg (IPTV) encerrou — code=${code} signal=${signal}`);
+
+      // Kill manual (SIGTERM) ou fim natural (code 0): limpa estado, não reinicia
+      if (signal !== null || code === 0) {
+        this.clearState();
+        return;
+      }
+
+      // Crash inesperado
+      if (this.currentUrl && this.crashCount < MAX_CRASHES) {
+        this.crashCount++;
+        this.scheduleRestart();
+      } else {
+        console.error(`[${timestamp()}] [FFmpegService] máximo de restarts atingido — stream encerrado`);
+        telemetryBus.emit("stream:error", { reason: "ffmpeg_crash_limit" });
+        this.clearState();
+      }
     });
 
     ffmpeg.on("error", (err: Error) => {
-      console.error(
-        `[${timestamp()}] [FFmpegService] [ERRO] -> ffmpeg (IPTV): ${err.message}`
-      );
+      console.error(`[${timestamp()}] [FFmpegService] [ERRO] -> ffmpeg (IPTV): ${err.message}`);
     });
 
-    this.ffmpegProcess = ffmpeg;
-    this.currentType = "iptv";
-    this.currentUrl = url;
-    this.currentTitle = url;
+    this.ffmpegProcess    = ffmpeg;
+    this.currentType      = "iptv";
+    this.currentUrl       = url;
+    this.currentTitle     = url;
     this.currentThumbnail = null;
-    this.startTime = new Date();
+    this.startTime        = new Date();
 
-    console.log(
-      `[${timestamp()}] [FFmpegService] iniciando stream IPTV — url: ${url}`
-    );
+    console.log(`[${timestamp()}] [FFmpegService] iniciando stream IPTV — url: ${url}`);
   }
 
   getStatus(): StatusResponse {
     return {
-      isStreaming: this.ffmpegProcess !== null,
-      currentType: this.currentType,
-      currentUrl: this.currentUrl,
-      currentTitle: this.currentTitle,
+      isStreaming:      this.ffmpegProcess !== null,
+      currentType:      this.currentType,
+      currentUrl:       this.currentUrl,
+      currentTitle:     this.currentTitle,
       currentThumbnail: this.currentThumbnail,
-      startedAt: this.startTime ? this.startTime.getTime() : null,
+      startedAt:        this.startTime ? this.startTime.getTime() : null,
     };
   }
 }
 
-// Singleton instance — export a single shared instance, not the class
 export const ffmpegService = new FFmpegService();

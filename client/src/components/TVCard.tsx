@@ -20,11 +20,19 @@ export function TVCard({ tv }: { tv: TVState }) {
   const online    = tv.status === 'online';
   const streaming = tv.isStreaming && online;
   const [loading, setLoading] = useState<'stop' | 'start' | null>(null);
+  const [cmdError, setCmdError] = useState<string | null>(null);
 
   async function sendCommand(action: 'stop' | 'start') {
     setLoading(action);
+    setCmdError(null);
     try {
-      await fetch(`/api/tv/${tv.id}/${action}`, { method: 'POST' });
+      const res = await fetch(`/api/tv/${tv.id}/${action}`, { method: 'POST' });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({})) as { error?: string };
+        setCmdError(body.error ?? `Erro ${res.status}`);
+      }
+    } catch {
+      setCmdError('Sem resposta do servidor');
     } finally {
       setLoading(null);
     }
@@ -79,6 +87,9 @@ export function TVCard({ tv }: { tv: TVState }) {
                          hover:bg-[rgba(22,163,74,0.15)] disabled:opacity-40 disabled:cursor-not-allowed">
               {loading === 'start' ? '…' : '▶ Ligar'}
             </button>
+          )}
+          {cmdError && (
+            <p className="text-[10px] text-[#DC2626] font-mono mt-1">{cmdError}</p>
           )}
         </div>
       )}

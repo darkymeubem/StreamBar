@@ -16,7 +16,7 @@ class MqttService {
       console.warn(`[${ts()}] [MqttService] publish ignorado — client não conectado`);
       return;
     }
-    this.client.publish(topic, JSON.stringify(payload));
+    this.client.publish(topic, JSON.stringify(payload), { qos: 1 });
   }
 
   connect(): void {

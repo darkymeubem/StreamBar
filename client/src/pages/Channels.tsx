@@ -25,6 +25,7 @@ export function Channels({ onPlay }: Props) {
   const [saveUrl, setSaveUrl]     = useState('');
   const [saveType, setSaveType]   = useState<SourceType>('youtube');
   const [saving, setSaving]       = useState(false);
+  const [saveErr, setSaveErr]     = useState('');
 
   const loadChannels = useCallback(async () => {
     try {
@@ -52,14 +53,22 @@ export function Channels({ onPlay }: Props) {
   async function saveChannel() {
     if (!saveName.trim() || !saveUrl.trim()) return;
     setSaving(true);
+    setSaveErr('');
     try {
-      await fetch('/api/channels', {
+      const res = await fetch('/api/channels', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: saveName.trim(), type: saveType, url: saveUrl.trim() }),
       });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({})) as { error?: string };
+        setSaveErr(body.error ?? `Erro ${res.status}`);
+        return;
+      }
       setSaveName(''); setSaveUrl('');
       await loadChannels();
+    } catch {
+      setSaveErr('Sem resposta do servidor');
     } finally { setSaving(false); }
   }
 
@@ -160,6 +169,7 @@ export function Channels({ onPlay }: Props) {
           disabled={!saveName.trim() || !saveUrl.trim() || saving}>
           {saving ? 'Salvando…' : 'Salvar Canal'}
         </button>
+        {saveErr && <p className="text-sm text-[#DC2626] font-mono">{saveErr}</p>}
       </div>
 
       {/* Lista de favoritos */}

@@ -18,6 +18,10 @@ export function initSocket(httpServer: HttpServer): void {
     io.emit('tv:offline', payload);
   });
 
+  telemetryBus.on('stream:error', (payload) => {
+    io.emit('stream:error', payload);
+  });
+
   io.on('connection', (socket) => {
     console.log(`[${ts()}] [SocketService] cliente conectado: ${socket.id}`);
     socket.emit('tv:snapshot', getAll());
