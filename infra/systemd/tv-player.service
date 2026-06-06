@@ -1,13 +1,19 @@
 [Unit]
 Description=StreamBar TV Player (mpv)
-After=network.target
+After=network.target graphical.target
 Wants=network.target
 
 [Service]
 Type=simple
 User=pi
 ExecStart=/usr/bin/mpv \
+    --fullscreen \
     --no-terminal \
+    --no-osc \
+    --osd-level=0 \
+    --no-input-default-bindings \
+    --no-input-vo-keyboard \
+    --cursor-autohide=always \
     --idle=yes \
     --input-ipc-server=/tmp/mpv.sock \
     --demuxer-max-bytes=500K \
