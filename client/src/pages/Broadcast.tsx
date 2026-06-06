@@ -71,12 +71,12 @@ export function Broadcast({ status, onRefresh, pendingUrl, pendingType, onPendin
           <div className="flex flex-col gap-2.5">
             {/* Thumbnail + título */}
             {status?.currentThumbnail && (
-              <div className="relative rounded-lg overflow-hidden" style={{ aspectRatio: '16/9' }}>
-                <img src={status.currentThumbnail} alt="" className="w-full h-full object-cover" />
+              <div className="flex items-center gap-3 pb-1">
+                <div className="shrink-0 rounded-md overflow-hidden bg-black" style={{ width: 96, height: 54 }}>
+                  <img src={status.currentThumbnail} alt="" className="w-full h-full object-cover" />
+                </div>
                 {status.currentTitle && (
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent flex items-end p-2">
-                    <p className="text-white text-xs font-semibold leading-snug">{status.currentTitle}</p>
-                  </div>
+                  <p className="text-sm font-semibold text-text leading-snug line-clamp-2">{status.currentTitle}</p>
                 )}
               </div>
             )}
