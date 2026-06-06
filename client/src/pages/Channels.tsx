@@ -1,6 +1,16 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { Channel, SearchResult, SourceType } from '../types';
 
+function ytThumb(url: string): string | null {
+  try {
+    const u = new URL(url);
+    const id = u.hostname.includes('youtube.com')
+      ? u.searchParams.get('v')
+      : u.hostname === 'youtu.be' ? u.pathname.slice(1) : null;
+    return id ? `https://img.youtube.com/vi/${id}/mqdefault.jpg` : null;
+  } catch { return null; }
+}
+
 interface Props {
   onPlay: (url: string, type: SourceType) => void;
 }
@@ -89,27 +99,40 @@ export function Channels({ onPlay }: Props) {
 
         {results.length > 0 && (
           <div className="flex flex-col divide-y divide-border">
-            {results.map((r, i) => (
-              <div key={i} className="flex items-center gap-3 py-3">
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-text truncate">{r.title}</p>
-                  <p className="text-[11px] text-muted font-mono truncate">{r.uploader} · {r.duration}</p>
+            {results.map((r, i) => {
+              const thumb = ytThumb(r.url);
+              return (
+                <div key={i} className="flex items-center gap-3 py-3">
+                  {/* Thumbnail */}
+                  {thumb && (
+                    <div className="shrink-0 rounded-lg overflow-hidden bg-surface-2" style={{ width: 112, height: 63 }}>
+                      <img src={thumb} alt="" className="w-full h-full object-cover" />
+                    </div>
+                  )}
+
+                  {/* Info */}
+                  <div className="flex-1 min-w-0 flex flex-col gap-1">
+                    <p className="text-sm font-semibold text-text leading-snug line-clamp-2">{r.title}</p>
+                    <p className="text-[11px] text-muted font-mono">{r.uploader} · {r.duration}</p>
+                  </div>
+
+                  {/* Ações */}
+                  <div className="flex flex-col gap-1.5 shrink-0">
+                    <button onClick={() => onPlay(r.url, 'youtube')}
+                      className="text-xs font-semibold text-purple border border-purple-dim bg-purple-dim
+                                 hover:bg-purple hover:text-white px-3 py-1.5 rounded-lg transition-all">
+                      ▶ Transmitir
+                    </button>
+                    <button onClick={() => saveFromSearch(r)}
+                      title="Salvar nos favoritos"
+                      className="text-xs font-semibold text-muted border border-border
+                                 hover:border-purple hover:text-purple px-3 py-1.5 rounded-lg transition-all text-center">
+                      ★ Salvar
+                    </button>
+                  </div>
                 </div>
-                <div className="flex gap-2 shrink-0">
-                  <button onClick={() => onPlay(r.url, 'youtube')}
-                    className="text-xs font-semibold text-purple border border-purple-dim bg-purple-dim
-                               hover:bg-purple hover:text-white px-3 py-1 rounded-lg transition-all">
-                    ▶ Transmitir
-                  </button>
-                  <button onClick={() => saveFromSearch(r)}
-                    title="Salvar nos favoritos"
-                    className="text-xs font-semibold text-muted border border-border
-                               hover:border-purple hover:text-purple px-2 py-1 rounded-lg transition-all">
-                    ★
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
@@ -148,16 +171,21 @@ export function Channels({ onPlay }: Props) {
           <p className="text-sm text-muted">Nenhum canal salvo ainda.</p>
         ) : (
           <div className="flex flex-col divide-y divide-border">
-            {channels.map(c => (
+            {channels.map(c => {
+              const thumb = c.type === 'youtube' ? ytThumb(c.url) : null;
+              return (
               <div key={c.id} className="flex items-center gap-3 py-3">
-                <span className={[
-                  'text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded shrink-0',
-                  c.type === 'youtube'
-                    ? 'bg-[rgba(124,58,237,0.08)] text-purple border border-[rgba(124,58,237,0.2)]'
-                    : 'bg-[rgba(219,39,119,0.08)] text-pink border border-[rgba(219,39,119,0.2)]',
-                ].join(' ')}>
-                  {c.type}
-                </span>
+                {/* Thumbnail ou badge tipo */}
+                {thumb ? (
+                  <div className="shrink-0 rounded-lg overflow-hidden bg-surface-2" style={{ width: 80, height: 45 }}>
+                    <img src={thumb} alt="" className="w-full h-full object-cover" />
+                  </div>
+                ) : (
+                  <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded shrink-0
+                                   bg-[rgba(219,39,119,0.08)] text-pink border border-[rgba(219,39,119,0.2)]">
+                    IPTV
+                  </span>
+                )}
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-semibold text-text">{c.name}</p>
                   <p className="text-[11px] text-muted font-mono truncate">{c.url}</p>
@@ -174,7 +202,8 @@ export function Channels({ onPlay }: Props) {
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
