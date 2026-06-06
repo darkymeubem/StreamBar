@@ -16,6 +16,7 @@ Variáveis de ambiente:
 import json
 import os
 import socket
+import subprocess
 import time
 import logging
 
@@ -37,6 +38,9 @@ MPV_SOCKET        = os.environ.get("MPV_SOCKET", "/tmp/mpv.sock")
 _broker_parts = MQTT_BROKER_RAW.replace("mqtt://", "").split(":")
 MQTT_HOST = _broker_parts[0]
 MQTT_PORT = int(_broker_parts[1]) if len(_broker_parts) > 1 else 1883
+
+STREAM_URL    = os.environ.get("STREAM_URL", f"tcp://{MQTT_HOST}:1234")
+TOPIC_COMMAND = f"tv/{TV_ID}/command"
 
 TOPIC_STATUS  = f"tv/{TV_ID}/status"
 TOPIC_METRICS = f"tv/{TV_ID}/metrics"
@@ -89,6 +93,20 @@ def get_temperature() -> float | None:
     return None
 
 
+def handle_command(payload: dict) -> None:
+    action = payload.get("action")
+    if action == "stop":
+        subprocess.run(["pkill", "-f", "mpv"], check=False)
+        log.info("mpv encerrado por comando remoto")
+    elif action == "start":
+        subprocess.Popen(
+            ["mpv", STREAM_URL, "--demuxer-max-bytes=500K", "--fullscreen"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        log.info(f"mpv iniciado por comando remoto — {STREAM_URL}")
+
+
 # ── Loop principal ────────────────────────────────────────────────────────────
 
 def build_client() -> mqtt.Client:
@@ -97,6 +115,7 @@ def build_client() -> mqtt.Client:
     def on_connect(c, _userdata, _flags, rc):
         if rc == 0:
             log.info(f"Conectado ao broker {MQTT_HOST}:{MQTT_PORT}")
+            c.subscribe(TOPIC_COMMAND)
         else:
             log.warning(f"Falha na conexão MQTT (rc={rc})")
 
@@ -104,8 +123,16 @@ def build_client() -> mqtt.Client:
         if rc != 0:
             log.warning("Desconectado inesperadamente — reconectando...")
 
+    def on_message(_c, _userdata, msg):
+        try:
+            payload = json.loads(msg.payload.decode())
+            handle_command(payload)
+        except Exception as e:
+            log.error(f"Erro ao processar comando: {e}")
+
     client.on_connect    = on_connect
     client.on_disconnect = on_disconnect
+    client.on_message    = on_message
     client.reconnect_delay_set(min_delay=3, max_delay=30)
     return client
 
