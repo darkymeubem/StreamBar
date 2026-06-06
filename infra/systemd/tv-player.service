@@ -1,0 +1,26 @@
+[Unit]
+Description=StreamBar TV Player (mpv)
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=pi
+ExecStart=/usr/bin/mpv \
+    --no-terminal \
+    --idle=yes \
+    --input-ipc-server=/tmp/mpv.sock \
+    --demuxer-max-bytes=500K \
+    tcp://192.168.1.100:1234
+Restart=always
+RestartSec=3
+
+Environment=DISPLAY=:0
+Environment=XAUTHORITY=/home/pi/.Xauthority
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=tv-player
+
+[Install]
+WantedBy=multi-user.target
