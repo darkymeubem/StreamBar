@@ -6,6 +6,7 @@ import sourceRouter from './routes/source';
 import analyticsRouter from './routes/analytics';
 import channelsRouter from './routes/channels';
 import searchRouter from './routes/search';
+import tvRouter from './routes/tv';
 import { initSocket } from './services/socket';
 import { mqttService } from './services/mqtt';
 import { getAll } from './services/tv-store';
@@ -17,6 +18,7 @@ app.use('/api', sourceRouter);
 app.use('/api/analytics', analyticsRouter);
 app.use('/api/channels', channelsRouter);
 app.use('/api/search', searchRouter);
+app.use('/api/tv', tvRouter);
 
 app.get('/api/tvs', (_req: Request, res: Response): void => {
   res.json(getAll());
