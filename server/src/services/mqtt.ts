@@ -9,11 +9,19 @@ const BROKER_URL = process.env.MQTT_BROKER ?? 'mqtt://localhost:1883';
 function ts(): string { return new Date().toISOString(); }
 
 class MqttService {
+  private client: mqtt.MqttClient | null = null;
+
+  publish(topic: string, payload: object): void {
+    this.client?.publish(topic, JSON.stringify(payload));
+  }
+
   connect(): void {
     const client = mqtt.connect(BROKER_URL, {
       reconnectPeriod: 3000,
       connectTimeout: 10000,
     });
+
+    this.client = client;
 
     client.on('connect', () => {
       console.log(`[${ts()}] [MqttService] conectado a ${BROKER_URL}`);

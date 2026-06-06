@@ -33,3 +33,7 @@ export interface MqttMetricsPayload {
   cpu: number;
   temperature: number;
 }
+
+export interface MqttCommandPayload {
+  action: 'stop' | 'start';
+}
