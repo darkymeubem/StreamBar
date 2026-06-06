@@ -8,10 +8,5 @@
     "default_popup": "popup.html",
     "default_title": "StreamBar — Transmitir nas TVs"
   },
-  "icons": {
-    "16":  "icon.svg",
-    "48":  "icon.svg",
-    "128": "icon.svg"
-  },
   "host_permissions": ["http://*/*", "https://*/*"]
 }

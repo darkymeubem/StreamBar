@@ -2,22 +2,17 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>StreamBar</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;700;800&display=swap" rel="stylesheet" />
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
-      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-family: system-ui, -apple-system, sans-serif;
       background: #F4F1FB;
       color: #1A1020;
-      width: 320px;
-      min-height: 200px;
+      width: 300px;
     }
 
-    /* Header */
     .header {
       background: #fff;
       border-bottom: 1px solid #E0D9F5;
@@ -26,18 +21,12 @@
       align-items: center;
       gap: 8px;
     }
-    .logo {
-      font-size: 15px;
-      font-weight: 800;
-      letter-spacing: -0.3px;
-    }
+    .logo { font-size: 15px; font-weight: 800; }
     .logo span { color: #7C3AED; }
 
-    /* Main */
     .body { padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
 
-    /* Video card */
-    .video-card {
+    .card {
       background: #fff;
       border: 1px solid #E0D9F5;
       border-radius: 10px;
@@ -46,17 +35,16 @@
       flex-direction: column;
       gap: 6px;
     }
-    .video-label {
+    .label {
       font-size: 10px;
       font-weight: 600;
       text-transform: uppercase;
-      letter-spacing: 0.1em;
+      letter-spacing: 0.08em;
       color: #7B6FA0;
     }
     .video-title {
       font-size: 13px;
       font-weight: 600;
-      color: #1A1020;
       line-height: 1.4;
       display: -webkit-box;
       -webkit-line-clamp: 2;
@@ -72,7 +60,6 @@
       text-overflow: ellipsis;
     }
 
-    /* Not YouTube */
     .not-youtube {
       background: #fff;
       border: 1px solid #E0D9F5;
@@ -80,16 +67,15 @@
       padding: 16px;
       text-align: center;
       color: #7B6FA0;
-      font-size: 13px;
+      font-size: 12px;
       line-height: 1.5;
     }
-    .not-youtube strong { display: block; color: #1A1020; margin-bottom: 4px; }
+    .not-youtube strong { display: block; color: #1A1020; margin-bottom: 4px; font-size: 13px; }
 
-    /* Button */
-    .btn-transmit {
+    .btn {
       background: #7C3AED;
       color: #fff;
-      font-family: 'Plus Jakarta Sans', sans-serif;
+      font-family: inherit;
       font-weight: 700;
       font-size: 13px;
       padding: 10px;
@@ -98,23 +84,21 @@
       cursor: pointer;
       width: 100%;
       transition: background 0.15s;
-      box-shadow: 0 2px 8px rgba(124,58,237,0.25);
     }
-    .btn-transmit:hover:not(:disabled) { background: #6D28D9; }
-    .btn-transmit:disabled { opacity: 0.4; cursor: not-allowed; box-shadow: none; }
+    .btn:hover:not(:disabled) { background: #6D28D9; }
+    .btn:disabled { opacity: 0.4; cursor: not-allowed; }
 
-    /* Status */
     .status {
       font-size: 12px;
       text-align: center;
       padding: 6px 10px;
       border-radius: 6px;
-      display: none;
     }
-    .status.success { background: rgba(22,163,74,0.1); color: #16A34A; display: block; }
-    .status.error   { background: rgba(220,38,38,0.1); color: #DC2626; display: block; }
+    .success { background: rgba(22,163,74,0.1); color: #16A34A; }
+    .error   { background: rgba(220,38,38,0.1); color: #DC2626; }
 
-    /* Settings */
+    hr { border: none; border-top: 1px solid #EDE8F8; }
+
     .settings { display: flex; flex-direction: column; gap: 4px; }
     .settings label { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em; color: #7B6FA0; }
     .settings input {
@@ -126,16 +110,13 @@
       font-size: 11px;
       padding: 6px 8px;
       outline: none;
-      transition: border-color 0.15s;
     }
     .settings input:focus { border-color: #7C3AED; }
-
-    .divider { border: none; border-top: 1px solid #EDE8F8; }
   </style>
 </head>
 <body>
   <div class="header">
-    <svg width="18" height="18" viewBox="0 0 48 48" fill="none">
+    <svg width="18" height="18" viewBox="0 0 48 48">
       <rect width="48" height="48" rx="10" fill="#7C3AED"/>
       <polygon points="19,14 38,24 19,34" fill="white"/>
     </svg>
@@ -143,28 +124,25 @@
   </div>
 
   <div class="body">
-    <!-- Detectado: YouTube -->
-    <div id="youtube-section" style="display:none; flex-direction:column; gap:12px;">
-      <div class="video-card">
-        <span class="video-label">Vídeo detectado</span>
-        <div id="video-title" class="video-title">—</div>
-        <div id="video-url" class="video-url">—</div>
+    <div id="youtube-section" style="display:none; flex-direction:column; gap:10px;">
+      <div class="card">
+        <span class="label">Vídeo detectado</span>
+        <div id="video-title" class="video-title"></div>
+        <div id="video-url" class="video-url"></div>
       </div>
-      <button id="btn-transmit" class="btn-transmit">▶ Transmitir nas TVs</button>
-      <div id="status" class="status"></div>
+      <button id="btn-transmit" class="btn">▶&nbsp; Transmitir nas TVs</button>
+      <div id="status" style="display:none;"></div>
     </div>
 
-    <!-- Não é YouTube -->
     <div id="not-youtube" class="not-youtube" style="display:none;">
       <strong>Nenhum vídeo detectado</strong>
-      Abra um vídeo no YouTube e clique no ícone novamente.
+      Abra um vídeo no YouTube e clique no ícone da extensão.
     </div>
 
-    <hr class="divider" />
+    <hr />
 
-    <!-- Config do servidor -->
     <div class="settings">
-      <label>URL do servidor StreamBar</label>
+      <label>URL do servidor</label>
       <input id="server-url" type="text" placeholder="http://192.168.1.100:3000" />
     </div>
   </div>
