@@ -61,8 +61,9 @@ class FFmpegService {
   }
 
   private scheduleRestart(): void {
-    const url  = this.currentUrl!;
-    const type = this.currentType!;
+    const url            = this.currentUrl!;
+    const type           = this.currentType!;
+    const savedCrashCount = this.crashCount; // stopStream() reset before re-spawn; restore after
     console.log(
       `[${timestamp()}] [FFmpegService] crash detectado — restart em ${RESTART_DELAY_MS}ms (tentativa ${this.crashCount}/${MAX_CRASHES})`
     );
@@ -70,6 +71,7 @@ class FFmpegService {
       if (this.currentUrl !== url) return; // stream trocou durante o delay
       if (type === "youtube") this.startYouTube(url);
       else                    this.startIPTV(url);
+      this.crashCount = savedCrashCount; // restore após reset do stopStream
     }, RESTART_DELAY_MS);
   }
 
