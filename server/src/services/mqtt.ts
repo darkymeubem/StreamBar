@@ -2,7 +2,7 @@ import mqtt from 'mqtt';
 import { upsert } from './tv-store';
 import { telemetryBus } from './bus';
 import { insertMetric, insertEvent } from './db';
-import { MqttStatusPayload, MqttMetricsPayload } from '../types/index';
+import { MqttStatusPayload, MqttMetricsPayload, MqttCommandPayload } from '../types/index';
 
 const BROKER_URL = process.env.MQTT_BROKER ?? 'mqtt://localhost:1883';
 
@@ -11,8 +11,12 @@ function ts(): string { return new Date().toISOString(); }
 class MqttService {
   private client: mqtt.MqttClient | null = null;
 
-  publish(topic: string, payload: object): void {
-    this.client?.publish(topic, JSON.stringify(payload));
+  publish(topic: string, payload: MqttCommandPayload): void {
+    if (!this.client) {
+      console.warn(`[${ts()}] [MqttService] publish ignorado — client não conectado`);
+      return;
+    }
+    this.client.publish(topic, JSON.stringify(payload));
   }
 
   connect(): void {
