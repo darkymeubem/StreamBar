@@ -1,16 +1,10 @@
 import { useState } from 'react';
 import type { StreamStatus, SourceType } from '../types';
+import { useUptime } from '../hooks/useUptime';
 
 interface Props {
   status: StreamStatus | null;
   onRefresh: () => void;
-}
-
-function formatUptime(s: number): string {
-  if (s < 60) return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m}m ${s % 60}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
 function truncateUrl(url: string, max = 32): string {
@@ -24,6 +18,7 @@ export function StreamControl({ status, onRefresh }: Props) {
   const [loading, setLoading] = useState(false);
 
   const isStreaming = status?.isStreaming ?? false;
+  const uptime = useUptime(status?.startedAt ?? null);
 
   async function handleStart() {
     if (!url.trim()) return;
@@ -73,12 +68,10 @@ export function StreamControl({ status, onRefresh }: Props) {
           </span>
         </div>
 
-        {isStreaming && status?.uptimeSeconds !== undefined && (
+        {isStreaming && (
           <div className="flex justify-between items-center">
             <span className="text-[10px] text-[#64748B] uppercase tracking-wider">Uptime</span>
-            <span className="text-[11px] font-mono text-[#94A3B8]">
-              {formatUptime(status.uptimeSeconds)}
-            </span>
+            <span className="text-[11px] font-mono text-[#94A3B8]">{uptime}</span>
           </div>
         )}
 

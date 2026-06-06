@@ -176,18 +176,13 @@ class FFmpegService {
   }
 
   getStatus(): StatusResponse {
-    const uptimeSeconds =
-      this.startTime !== null
-        ? Math.floor((Date.now() - this.startTime.getTime()) / 1000)
-        : 0;
-
     return {
       isStreaming: this.ffmpegProcess !== null,
       currentType: this.currentType,
       currentUrl: this.currentUrl,
       currentTitle: this.currentTitle,
       currentThumbnail: this.currentThumbnail,
-      uptimeSeconds,
+      startedAt: this.startTime ? this.startTime.getTime() : null,
     };
   }
 }

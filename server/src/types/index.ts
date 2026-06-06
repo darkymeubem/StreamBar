@@ -11,7 +11,7 @@ export interface StatusResponse {
   currentUrl: string | null;
   currentTitle: string | null;
   currentThumbnail: string | null;
-  uptimeSeconds: number;
+  startedAt: number | null;
 }
 
 export interface TVState {

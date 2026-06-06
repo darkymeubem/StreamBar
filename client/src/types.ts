@@ -13,7 +13,7 @@ export interface StreamStatus {
   currentUrl: string | null;
   currentTitle: string | null;
   currentThumbnail: string | null;
-  uptimeSeconds: number;
+  startedAt: number | null;
 }
 
 export type SourceType = 'youtube' | 'iptv';

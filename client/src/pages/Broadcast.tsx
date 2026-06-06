@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import type { StreamStatus, SourceType } from '../types';
+import { useUptime } from '../hooks/useUptime';
 
 interface Props {
   status: StreamStatus | null;
@@ -9,18 +10,12 @@ interface Props {
   onPendingConsumed?: () => void;
 }
 
-function formatUptime(s: number): string {
-  if (s < 60)  return `${s}s`;
-  const m = Math.floor(s / 60);
-  if (m < 60)  return `${m}m ${s % 60}s`;
-  return `${Math.floor(m / 60)}h ${m % 60}m`;
-}
-
 export function Broadcast({ status, onRefresh, pendingUrl, pendingType, onPendingConsumed }: Props) {
   const [sourceType, setSourceType] = useState<SourceType>('youtube');
   const [url, setUrl]     = useState('');
   const [loading, setLoading] = useState(false);
-  const isLive = status?.isStreaming ?? false;
+  const isLive  = status?.isStreaming ?? false;
+  const uptime  = useUptime(status?.startedAt ?? null);
 
   // Preenche campos quando vem de Canais
   useEffect(() => {
@@ -81,7 +76,7 @@ export function Broadcast({ status, onRefresh, pendingUrl, pendingType, onPendin
               </div>
             )}
             {[
-              { label: 'Uptime', value: formatUptime(status?.uptimeSeconds ?? 0) },
+              { label: 'Uptime', value: uptime },
               { label: 'Tipo',   value: status?.currentType === 'youtube' ? 'YouTube' : 'IPTV' },
             ].map(r => (
               <div key={r.label} className="flex justify-between text-sm">

@@ -1,5 +1,6 @@
 import type { TVState, StreamStatus } from '../types';
 import type { EventRow } from '../hooks/useAnalytics';
+import { useUptime } from '../hooks/useUptime';
 
 interface Props {
   tvs: TVState[];
@@ -26,6 +27,7 @@ export function Home({ tvs, status, events, onGoToBroadcast }: Props) {
   const online    = tvs.filter(t => t.status === 'online').length;
   const streaming = tvs.filter(t => t.isStreaming).length;
   const isLive    = status?.isStreaming ?? false;
+  const uptime    = useUptime(status?.startedAt ?? null);
 
   return (
     <div className="flex flex-col gap-5">
@@ -76,7 +78,7 @@ export function Home({ tvs, status, events, onGoToBroadcast }: Props) {
           { label: 'TVs Total', value: tvs.length,  color: '#1A1020' },
           { label: 'Online',    value: online,       color: online > 0    ? '#16A34A' : '#B8AED4' },
           { label: 'Ao Vivo',   value: streaming,    color: streaming > 0 ? '#DB2777' : '#B8AED4' },
-          { label: 'Uptime',    value: isLive && status ? `${Math.floor(status.uptimeSeconds / 60)}m` : '—', color: '#7C3AED' },
+          { label: 'Uptime',    value: isLive ? uptime : '—',  color: '#7C3AED' },
         ].map(s => (
           <div key={s.label} className="stat-card">
             <span className="text-[11px] text-muted uppercase tracking-wider font-mono">{s.label}</span>
