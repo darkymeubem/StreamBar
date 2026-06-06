@@ -44,6 +44,12 @@ export default defineConfig({
       '/socket.io': {
         target: 'http://localhost:3000',
         ws: true,
+        configure: (proxy) => {
+          proxy.on('error', () => { /* suprime ECONNABORTED do Socket.io */ });
+          proxy.on('proxyReqWs', (_req, _socket) => {
+            _socket.on('error', () => { /* suprime erros de socket ws */ });
+          });
+        },
       },
     },
   },
