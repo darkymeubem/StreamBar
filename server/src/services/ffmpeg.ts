@@ -16,11 +16,33 @@ function timestamp(): string {
   return new Date().toISOString();
 }
 
+function extractYouTubeId(url: string): string | null {
+  try {
+    const u = new URL(url);
+    if (u.hostname.includes("youtube.com")) return u.searchParams.get("v");
+    if (u.hostname === "youtu.be") return u.pathname.slice(1);
+  } catch {}
+  return null;
+}
+
+function fetchYouTubeTitle(url: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    const proc = spawn("yt-dlp", ["--js-runtimes", "node", "--no-download", "--print", "title", url]);
+    let out = "";
+    proc.stdout.on("data", (d: Buffer) => { out += d.toString(); });
+    proc.on("close", () => resolve(out.trim() || null));
+    proc.on("error", () => resolve(null));
+    setTimeout(() => { proc.kill(); resolve(null); }, 10000);
+  });
+}
+
 class FFmpegService {
   private ffmpegProcess: ChildProcess | null = null;
   private ytdlpProcess: ChildProcess | null = null;
   private currentType: "youtube" | "iptv" | null = null;
   private currentUrl: string | null = null;
+  private currentTitle: string | null = null;
+  private currentThumbnail: string | null = null;
   private startTime: Date | null = null;
 
   stopStream(): void {
@@ -36,6 +58,8 @@ class FFmpegService {
 
     this.currentType = null;
     this.currentUrl = null;
+    this.currentTitle = null;
+    this.currentThumbnail = null;
     this.startTime = null;
 
     console.log(`[${timestamp()}] [FFmpegService] stream parado`);
@@ -96,7 +120,21 @@ class FFmpegService {
     this.ffmpegProcess = ffmpeg;
     this.currentType = "youtube";
     this.currentUrl = url;
+    this.currentTitle = null;
+    this.currentThumbnail = null;
     this.startTime = new Date();
+
+    const videoId = extractYouTubeId(url);
+    if (videoId) {
+      this.currentThumbnail = `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`;
+    }
+
+    fetchYouTubeTitle(url).then((title) => {
+      if (title) {
+        this.currentTitle = title;
+        console.log(`[${timestamp()}] [FFmpegService] título: ${title}`);
+      }
+    });
 
     console.log(
       `[${timestamp()}] [FFmpegService] iniciando stream YouTube — url: ${url}`
@@ -134,6 +172,8 @@ class FFmpegService {
     this.ffmpegProcess = ffmpeg;
     this.currentType = "iptv";
     this.currentUrl = url;
+    this.currentTitle = url;
+    this.currentThumbnail = null;
     this.startTime = new Date();
 
     console.log(
@@ -151,6 +191,8 @@ class FFmpegService {
       isStreaming: this.ffmpegProcess !== null,
       currentType: this.currentType,
       currentUrl: this.currentUrl,
+      currentTitle: this.currentTitle,
+      currentThumbnail: this.currentThumbnail,
       uptimeSeconds,
     };
   }

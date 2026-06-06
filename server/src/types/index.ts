@@ -9,6 +9,8 @@ export interface StatusResponse {
   isStreaming: boolean;
   currentType: "youtube" | "iptv" | null;
   currentUrl: string | null;
+  currentTitle: string | null;
+  currentThumbnail: string | null;
   uptimeSeconds: number;
 }
 

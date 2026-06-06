@@ -30,41 +30,61 @@ export function Home({ tvs, status, events, onGoToBroadcast }: Props) {
   return (
     <div className="flex flex-col gap-5">
       {/* Live banner */}
-      <div className={['card p-5 flex items-center justify-between gap-4',
-        isLive ? 'border-[rgba(219,39,119,0.35)]' : ''].join(' ')}
-        style={isLive ? { boxShadow: '0 2px 16px rgba(219,39,119,0.07)' } : undefined}>
-        <div className="flex items-center gap-4 min-w-0">
-          {isLive ? (
-            <span className="inline-flex items-center gap-2 bg-pink-dim border border-[rgba(219,39,119,0.3)]
-                             text-pink text-xs font-bold uppercase tracking-widest rounded-lg px-3 py-1.5
-                             animate-live_ring shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-pink animate-dot_pulse" />
+      <div className={['card overflow-hidden', isLive ? 'border-[rgba(219,39,119,0.35)]' : ''].join(' ')}
+           style={isLive ? { boxShadow: '0 2px 16px rgba(219,39,119,0.07)' } : undefined}>
+
+        {/* Thumbnail */}
+        {isLive && status?.currentThumbnail && (
+          <div className="relative w-full" style={{ aspectRatio: '16/5', overflow: 'hidden' }}>
+            <img src={status.currentThumbnail} alt=""
+                 className="w-full h-full object-cover"
+                 style={{ filter: 'brightness(0.7)' }} />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
+            <span className="absolute top-3 left-3 inline-flex items-center gap-1.5
+                             bg-pink/90 text-white text-[11px] font-bold uppercase tracking-widest
+                             rounded-md px-2.5 py-1 animate-live_ring">
+              <span className="w-1.5 h-1.5 rounded-full bg-white animate-dot_pulse" />
               Ao Vivo
             </span>
-          ) : (
-            <span className="inline-flex items-center gap-2 bg-surface-2 border border-border
-                             text-muted text-xs font-semibold uppercase tracking-widest rounded-lg px-3 py-1.5 shrink-0">
-              Offline
-            </span>
-          )}
-          <div className="flex flex-col min-w-0">
-            {isLive && status?.currentUrl ? (
-              <>
-                <span className="text-sm font-bold text-text">{status.currentType === 'youtube' ? 'YouTube' : 'IPTV'}</span>
-                <span className="text-xs text-muted font-mono truncate">{status.currentUrl}</span>
-              </>
-            ) : (
-              <span className="text-sm text-muted">Nenhuma transmissão ativa</span>
+            {status.currentTitle && (
+              <p className="absolute bottom-3 left-3 right-3 text-white font-bold text-sm leading-snug drop-shadow">
+                {status.currentTitle}
+              </p>
             )}
           </div>
-        </div>
-        {!isLive && (
-          <button className="btn-purple shrink-0"
-            style={{ width: 'auto', padding: '0.5rem 1.25rem', fontSize: '0.82rem' }}
-            onClick={onGoToBroadcast}>
-            Transmitir
-          </button>
         )}
+
+        <div className="p-5 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            {!isLive && (
+              <span className="inline-flex items-center gap-2 bg-surface-2 border border-border
+                               text-muted text-xs font-semibold uppercase tracking-widest rounded-lg px-3 py-1.5 shrink-0">
+                Offline
+              </span>
+            )}
+            <div className="flex flex-col min-w-0">
+              {isLive ? (
+                <>
+                  {!status?.currentThumbnail && (
+                    <span className="text-sm font-bold text-text">
+                      {status?.currentTitle ?? (status?.currentType === 'youtube' ? 'YouTube' : 'IPTV')}
+                    </span>
+                  )}
+                  <span className="text-xs text-muted font-mono truncate">{status?.currentUrl}</span>
+                </>
+              ) : (
+                <span className="text-sm text-muted">Nenhuma transmissão ativa</span>
+              )}
+            </div>
+          </div>
+          {!isLive && (
+            <button className="btn-purple shrink-0"
+              style={{ width: 'auto', padding: '0.5rem 1.25rem', fontSize: '0.82rem' }}
+              onClick={onGoToBroadcast}>
+              Transmitir
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Stats */}

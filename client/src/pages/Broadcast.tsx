@@ -69,6 +69,17 @@ export function Broadcast({ status, onRefresh, pendingUrl, pendingType, onPendin
         </div>
         {isLive ? (
           <div className="flex flex-col gap-2.5">
+            {/* Thumbnail + título */}
+            {status?.currentThumbnail && (
+              <div className="relative rounded-lg overflow-hidden" style={{ aspectRatio: '16/9' }}>
+                <img src={status.currentThumbnail} alt="" className="w-full h-full object-cover" />
+                {status.currentTitle && (
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/70 to-transparent flex items-end p-2">
+                    <p className="text-white text-xs font-semibold leading-snug">{status.currentTitle}</p>
+                  </div>
+                )}
+              </div>
+            )}
             {[
               { label: 'Uptime', value: formatUptime(status?.uptimeSeconds ?? 0) },
               { label: 'Tipo',   value: status?.currentType === 'youtube' ? 'YouTube' : 'IPTV' },
