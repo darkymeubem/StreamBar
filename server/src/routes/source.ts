@@ -2,6 +2,8 @@ import { Router, Request, Response } from 'express';
 import { ffmpegService } from '../services/ffmpeg';
 import { insertEvent } from '../services/db';
 import { SourceRequest } from '../types/index';
+import { getAll } from '../services/tv-store';
+import { mqttService } from '../services/mqtt';
 
 const router = Router();
 
@@ -38,6 +40,11 @@ router.post('/source', (req: Request, res: Response): void => {
       ffmpegService.startYouTube(source.url);
     } else {
       ffmpegService.startIPTV(source.url);
+    }
+
+    // Notifica todas as TVs para reconectar ao novo stream
+    for (const tv of getAll()) {
+      mqttService.publish(`tv/${tv.id}/command`, { action: 'start' });
     }
 
     void insertEvent(null, 'stream:start', { type: source.type, url: source.url });
