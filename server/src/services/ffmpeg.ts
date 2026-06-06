@@ -88,6 +88,18 @@ class FFmpegService {
         `[${timestamp()}] [FFmpegService] yt-dlp encerrou com código ${code}`
       );
       this.ytdlpProcess = null;
+
+      // Vídeo terminou naturalmente — encerra FFmpeg e limpa estado
+      if (code === 0 && this.ffmpegProcess) {
+        console.log(`[${timestamp()}] [FFmpegService] vídeo concluído — encerrando stream`);
+        this.ffmpegProcess.kill("SIGTERM");
+        this.ffmpegProcess = null;
+        this.currentType = null;
+        this.currentUrl = null;
+        this.currentTitle = null;
+        this.currentThumbnail = null;
+        this.startTime = null;
+      }
     });
 
     ytdlp.on("error", (err: Error) => {
