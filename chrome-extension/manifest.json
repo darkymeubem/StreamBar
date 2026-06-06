@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "StreamBar",
+  "version": "1.0.0",
+  "description": "Transmita qualquer vídeo do YouTube para as TVs do estabelecimento com um clique.",
+  "permissions": ["activeTab", "storage"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "StreamBar — Transmitir nas TVs"
+  },
+  "icons": {
+    "16":  "icon.svg",
+    "48":  "icon.svg",
+    "128": "icon.svg"
+  },
+  "host_permissions": ["http://*/*", "https://*/*"]
+}
