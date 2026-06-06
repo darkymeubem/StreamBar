@@ -11,8 +11,16 @@
  *   node mock-agent.js localhost tv-notebook
  */
 
-const mqtt = require('mqtt');
+const path = require('path');
 const os   = require('os');
+
+// Procura mqtt no server/node_modules se não estiver instalado globalmente
+let mqtt;
+try {
+  mqtt = require('mqtt');
+} catch {
+  mqtt = require(path.join(__dirname, '..', 'server', 'node_modules', 'mqtt'));
+}
 
 const SERVER_IP = process.argv[2] || 'localhost';
 const TV_ID     = process.argv[3] || 'tv-notebook';
