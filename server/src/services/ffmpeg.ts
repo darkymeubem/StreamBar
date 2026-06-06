@@ -16,24 +16,25 @@ function timestamp(): string {
   return new Date().toISOString();
 }
 
-function extractYouTubeId(url: string): string | null {
-  try {
-    const u = new URL(url);
-    if (u.hostname.includes("youtube.com")) return u.searchParams.get("v");
-    if (u.hostname === "youtu.be") return u.pathname.slice(1);
-  } catch {}
-  return null;
+
+interface OEmbedResponse {
+  title?: string;
+  thumbnail_url?: string;
 }
 
-function fetchYouTubeTitle(url: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    const proc = spawn("yt-dlp", ["--js-runtimes", "node", "--no-download", "--print", "title", url]);
-    let out = "";
-    proc.stdout.on("data", (d: Buffer) => { out += d.toString(); });
-    proc.on("close", () => resolve(out.trim() || null));
-    proc.on("error", () => resolve(null));
-    setTimeout(() => { proc.kill(); resolve(null); }, 10000);
-  });
+async function fetchYouTubeMeta(url: string): Promise<{ title: string | null; thumbnail: string | null }> {
+  try {
+    const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`;
+    const res = await fetch(oembedUrl, { signal: AbortSignal.timeout(5000) });
+    if (!res.ok) return { title: null, thumbnail: null };
+    const data = await res.json() as OEmbedResponse;
+    return {
+      title: data.title ?? null,
+      thumbnail: data.thumbnail_url ?? null,
+    };
+  } catch {
+    return { title: null, thumbnail: null };
+  }
 }
 
 class FFmpegService {
@@ -124,16 +125,9 @@ class FFmpegService {
     this.currentThumbnail = null;
     this.startTime = new Date();
 
-    const videoId = extractYouTubeId(url);
-    if (videoId) {
-      this.currentThumbnail = `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`;
-    }
-
-    fetchYouTubeTitle(url).then((title) => {
-      if (title) {
-        this.currentTitle = title;
-        console.log(`[${timestamp()}] [FFmpegService] título: ${title}`);
-      }
+    fetchYouTubeMeta(url).then(({ title, thumbnail }) => {
+      if (title)     { this.currentTitle     = title;     console.log(`[${timestamp()}] [FFmpegService] título: ${title}`); }
+      if (thumbnail) { this.currentThumbnail = thumbnail; }
     });
 
     console.log(
