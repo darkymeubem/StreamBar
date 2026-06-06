@@ -1,7 +1,13 @@
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import type { StreamStatus, SourceType } from '../types';
 
-interface Props { status: StreamStatus | null; onRefresh: () => void; }
+interface Props {
+  status: StreamStatus | null;
+  onRefresh: () => void;
+  pendingUrl?: string | null;
+  pendingType?: SourceType;
+  onPendingConsumed?: () => void;
+}
 
 function formatUptime(s: number): string {
   if (s < 60)  return `${s}s`;
@@ -10,11 +16,20 @@ function formatUptime(s: number): string {
   return `${Math.floor(m / 60)}h ${m % 60}m`;
 }
 
-export function Broadcast({ status, onRefresh }: Props) {
+export function Broadcast({ status, onRefresh, pendingUrl, pendingType, onPendingConsumed }: Props) {
   const [sourceType, setSourceType] = useState<SourceType>('youtube');
   const [url, setUrl]     = useState('');
   const [loading, setLoading] = useState(false);
   const isLive = status?.isStreaming ?? false;
+
+  // Preenche campos quando vem de Canais
+  useEffect(() => {
+    if (pendingUrl) {
+      setUrl(pendingUrl);
+      if (pendingType) setSourceType(pendingType);
+      onPendingConsumed?.();
+    }
+  }, [pendingUrl, pendingType, onPendingConsumed]);
 
   async function handleStart() {
     if (!url.trim()) return;
@@ -52,7 +67,6 @@ export function Broadcast({ status, onRefresh }: Props) {
             </span>
           )}
         </div>
-
         {isLive ? (
           <div className="flex flex-col gap-2.5">
             {[

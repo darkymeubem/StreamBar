@@ -6,22 +6,33 @@ import { Home } from './pages/Home';
 import { Broadcast } from './pages/Broadcast';
 import { Monitors } from './pages/Monitors';
 import { Analytics } from './pages/Analytics';
+import { Channels } from './pages/Channels';
+import type { SourceType } from './types';
 
-type Tab = 'home' | 'broadcast' | 'monitors' | 'analytics';
+type Tab = 'home' | 'broadcast' | 'monitors' | 'analytics' | 'channels';
 
 const TABS: { id: Tab; label: string }[] = [
   { id: 'home',      label: 'Início'      },
   { id: 'broadcast', label: 'Transmissão' },
+  { id: 'channels',  label: 'Canais'      },
   { id: 'monitors',  label: 'Monitores'   },
   { id: 'analytics', label: 'Análise'     },
 ];
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>('home');
-  const { tvs, connected }           = useSocket();
-  const { status, refresh }          = useStreamStatus();
-  const { metrics, events, loading } = useAnalytics();
+  const [tab, setTab]                     = useState<Tab>('home');
+  const [pendingUrl, setPendingUrl]       = useState<string | null>(null);
+  const [pendingType, setPendingType]     = useState<SourceType>('youtube');
+  const { tvs, connected }               = useSocket();
+  const { status, refresh }              = useStreamStatus();
+  const { metrics, events, loading }     = useAnalytics();
   const isLive = status?.isStreaming ?? false;
+
+  function goToPlay(url: string, type: SourceType) {
+    setPendingUrl(url);
+    setPendingType(type);
+    setTab('broadcast');
+  }
 
   return (
     <div className="min-h-full flex flex-col bg-bg">
@@ -32,15 +43,11 @@ export default function App() {
           <span className="font-sans font-extrabold text-lg tracking-tight text-text shrink-0">
             Stream<span className="text-purple">Bar</span>
           </span>
-
-          {/* Tabs — desktop */}
           <nav className="hidden sm:flex items-center gap-0.5">
             {TABS.map(t => (
               <button key={t.id} onClick={() => setTab(t.id)}
                 className={['px-4 py-1.5 rounded-lg text-sm font-semibold transition-all duration-150',
-                  tab === t.id
-                    ? 'bg-purple-dim text-purple'
-                    : 'text-muted hover:text-text hover:bg-surface-2',
+                  tab === t.id ? 'bg-purple-dim text-purple' : 'text-muted hover:text-text hover:bg-surface-2',
                 ].join(' ')}>
                 {t.label}
               </button>
@@ -68,7 +75,7 @@ export default function App() {
       <nav className="sm:hidden flex bg-surface border-b border-border overflow-x-auto shrink-0">
         {TABS.map(t => (
           <button key={t.id} onClick={() => setTab(t.id)}
-            className={['flex-1 min-w-max px-4 py-3 text-xs font-semibold transition-all',
+            className={['flex-1 min-w-max px-3 py-3 text-xs font-semibold transition-all',
               tab === t.id ? 'text-purple border-b-2 border-purple' : 'text-muted',
             ].join(' ')}>
             {t.label}
@@ -79,7 +86,8 @@ export default function App() {
       {/* Content */}
       <main className="flex-1 p-4 sm:p-6 min-h-0 overflow-y-auto">
         {tab === 'home'      && <Home tvs={tvs} status={status} events={events} onGoToBroadcast={() => setTab('broadcast')} />}
-        {tab === 'broadcast' && <Broadcast status={status} onRefresh={refresh} />}
+        {tab === 'broadcast' && <Broadcast status={status} onRefresh={refresh} pendingUrl={pendingUrl} pendingType={pendingType} onPendingConsumed={() => setPendingUrl(null)} />}
+        {tab === 'channels'  && <Channels onPlay={goToPlay} />}
         {tab === 'monitors'  && <Monitors tvs={tvs} />}
         {tab === 'analytics' && <Analytics metrics={metrics} events={events} loading={loading} />}
       </main>

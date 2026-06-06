@@ -15,3 +15,18 @@ export interface StreamStatus {
 }
 
 export type SourceType = 'youtube' | 'iptv';
+
+export interface Channel {
+  id: number;
+  name: string;
+  type: SourceType;
+  url: string;
+  created_at: string;
+}
+
+export interface SearchResult {
+  title: string;
+  url: string;
+  duration: string;
+  uploader: string;
+}
