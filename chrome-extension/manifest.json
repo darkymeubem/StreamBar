@@ -8,5 +8,11 @@
     "default_popup": "popup.html",
     "default_title": "StreamBar — Transmitir nas TVs"
   },
-  "host_permissions": ["http://*/*", "https://*/*"]
+  "host_permissions": ["http://*/*", "https://*/*"],
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "streambar@streambar.app",
+      "strict_min_version": "109.0"
+    }
+  }
 }
