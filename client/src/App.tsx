@@ -85,7 +85,7 @@ export default function App() {
 
       {/* Content */}
       <main className="flex-1 p-4 sm:p-6 min-h-0 overflow-y-auto">
-        {tab === 'home'      && <Home tvs={tvs} status={status} events={events} onGoToBroadcast={() => setTab('broadcast')} />}
+        {tab === 'home'      && <Home tvs={tvs} status={status} events={events} onGoToBroadcast={() => setTab('broadcast')} onRefresh={refresh} />}
         {tab === 'broadcast' && <Broadcast status={status} onRefresh={refresh} pendingUrl={pendingUrl} pendingType={pendingType} onPendingConsumed={() => setPendingUrl(null)} />}
         {tab === 'channels'  && <Channels onPlay={goToPlay} />}
         {tab === 'monitors'  && <Monitors tvs={tvs} />}

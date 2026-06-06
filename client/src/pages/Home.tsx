@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { TVState, StreamStatus } from '../types';
 import type { EventRow } from '../hooks/useAnalytics';
 import { useUptime } from '../hooks/useUptime';
@@ -7,6 +8,7 @@ interface Props {
   status: StreamStatus | null;
   events: EventRow[];
   onGoToBroadcast: () => void;
+  onRefresh: () => void;
 }
 
 function timeAgo(iso: string): string {
@@ -23,11 +25,20 @@ const EVENT_META: Record<string, { label: string; color: string; bg: string }> =
   'tv:offline':   { label: 'TV ficou offline', color: '#D97706', bg: 'rgba(217,119,6,0.08)'   },
 };
 
-export function Home({ tvs, status, events, onGoToBroadcast }: Props) {
+export function Home({ tvs, status, events, onGoToBroadcast, onRefresh }: Props) {
+  const [stopping, setStopping] = useState(false);
   const online    = tvs.filter(t => t.status === 'online').length;
   const streaming = tvs.filter(t => t.isStreaming).length;
   const isLive    = status?.isStreaming ?? false;
   const uptime    = useUptime(status?.startedAt ?? null);
+
+  async function handleStop() {
+    setStopping(true);
+    try {
+      await fetch('/api/stop', { method: 'POST' });
+      setTimeout(onRefresh, 600);
+    } finally { setStopping(false); }
+  }
 
   return (
     <div className="flex flex-col gap-5">
@@ -63,7 +74,13 @@ export function Home({ tvs, status, events, onGoToBroadcast }: Props) {
           )}
         </div>
 
-        {!isLive && (
+        {isLive ? (
+          <button onClick={handleStop} disabled={stopping}
+            className="shrink-0 text-xs font-semibold px-3 py-1.5 rounded-lg border transition-all"
+            style={{ borderColor: 'rgba(219,39,119,0.4)', color: '#DB2777', background: 'rgba(219,39,119,0.06)' }}>
+            {stopping ? 'Parando…' : '■ Parar'}
+          </button>
+        ) : (
           <button className="btn-purple shrink-0"
             style={{ width: 'auto', padding: '0.5rem 1.25rem', fontSize: '0.82rem' }}
             onClick={onGoToBroadcast}>
