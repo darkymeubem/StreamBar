@@ -2,6 +2,7 @@ import 'dotenv/config';
 import express, { Request, Response } from 'express';
 import cors from 'cors';
 import { createServer } from 'http';
+import { spawn } from 'child_process';
 import sourceRouter from './routes/source';
 import analyticsRouter from './routes/analytics';
 import channelsRouter from './routes/channels';
@@ -10,6 +11,22 @@ import tvRouter from './routes/tv';
 import { initSocket } from './services/socket';
 import { mqttService } from './services/mqtt';
 import { getAll } from './services/tv-store';
+
+function updateYtDlp(): void {
+  const ts = () => new Date().toISOString();
+  console.log(`[${ts()}] [Server] atualizando yt-dlp...`);
+  const proc = spawn('yt-dlp', ['-U'], { stdio: 'pipe' });
+  proc.stdout?.on('data', (d: Buffer) => process.stdout.write(d));
+  proc.on('close', (code) => {
+    if (code === 0) console.log(`[${ts()}] [Server] yt-dlp atualizado`);
+    else console.warn(`[${ts()}] [Server] yt-dlp -U encerrou com código ${code}`);
+  });
+  proc.on('error', () => {
+    console.warn(`[${ts()}] [Server] yt-dlp não encontrado — instale com: pip install yt-dlp`);
+  });
+}
+
+updateYtDlp();
 
 const app = express();
 app.use(cors());
