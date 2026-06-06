@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { TVState } from '../types';
 
 function Bar({ value, max, color }: { value: number; max: number; color: string }) {
@@ -18,6 +19,16 @@ function metricColor(v: number, warn: number, crit: number) {
 export function TVCard({ tv }: { tv: TVState }) {
   const online    = tv.status === 'online';
   const streaming = tv.isStreaming && online;
+  const [loading, setLoading] = useState<'stop' | 'start' | null>(null);
+
+  async function sendCommand(action: 'stop' | 'start') {
+    setLoading(action);
+    try {
+      await fetch(`/api/tv/${tv.id}/${action}`, { method: 'POST' });
+    } finally {
+      setLoading(null);
+    }
+  }
 
   return (
     <div className={['card p-4 flex flex-col gap-4 transition-all duration-400', !online ? 'opacity-50' : ''].join(' ')}
@@ -45,6 +56,31 @@ export function TVCard({ tv }: { tv: TVState }) {
         </span>
       ) : (
         <span className="text-[11px] text-[#C4BAD8] font-mono uppercase tracking-wider">Sem sinal</span>
+      )}
+
+      {/* Controle individual */}
+      {online && (
+        <div className="pt-1">
+          {streaming ? (
+            <button
+              onClick={() => sendCommand('stop')}
+              disabled={loading !== null}
+              className="w-full py-1.5 rounded-lg text-[11px] font-semibold border transition-all
+                         border-[rgba(220,38,38,0.3)] bg-[rgba(220,38,38,0.06)] text-[#DC2626]
+                         hover:bg-[rgba(220,38,38,0.15)] disabled:opacity-40 disabled:cursor-not-allowed">
+              {loading === 'stop' ? '…' : '■ Parar'}
+            </button>
+          ) : (
+            <button
+              onClick={() => sendCommand('start')}
+              disabled={loading !== null}
+              className="w-full py-1.5 rounded-lg text-[11px] font-semibold border transition-all
+                         border-[rgba(22,163,74,0.3)] bg-[rgba(22,163,74,0.06)] text-[#16A34A]
+                         hover:bg-[rgba(22,163,74,0.15)] disabled:opacity-40 disabled:cursor-not-allowed">
+              {loading === 'start' ? '…' : '▶ Ligar'}
+            </button>
+          )}
+        </div>
       )}
 
       {/* Metrics */}
