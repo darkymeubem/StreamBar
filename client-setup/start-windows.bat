@@ -12,25 +12,32 @@ echo  StreamBar - Cliente de TV
 echo  Servidor: %SERVER_IP%:%STREAM_PORT%
 echo.
 
-:: Tenta mpv primeiro, depois VLC
+:: Detecta player disponível
 where mpv >nul 2>&1
-if %ERRORLEVEL%==0 (
-    echo  Abrindo com mpv...
-    mpv tcp://%SERVER_IP%:%STREAM_PORT% --demuxer-max-bytes=500K --fullscreen
-    goto :end
-)
+if %ERRORLEVEL%==0 set PLAYER=mpv
 
 where vlc >nul 2>&1
-if %ERRORLEVEL%==0 (
-    echo  mpv nao encontrado. Abrindo com VLC...
-    vlc tcp://%SERVER_IP%:%STREAM_PORT%
+if %ERRORLEVEL%==0 if "%PLAYER%"=="" set PLAYER=vlc
+
+if "%PLAYER%"=="" (
+    echo  ERRO: mpv e VLC nao encontrados.
+    echo  Instale mpv: https://mpv.io
+    echo  ou VLC: https://videolan.org
+    pause
     goto :end
 )
 
-echo  ERRO: mpv e VLC nao encontrados.
-echo  Instale mpv: https://mpv.io
-echo  ou VLC: https://videolan.org
-pause
+:loop
+if "%PLAYER%"=="mpv" (
+    echo  Abrindo com mpv...
+    mpv tcp://%SERVER_IP%:%STREAM_PORT% --demuxer-max-bytes=500K --fullscreen
+) else (
+    echo  Abrindo com VLC...
+    vlc tcp://%SERVER_IP%:%STREAM_PORT%
+)
+echo  Stream encerrado. Aguardando 3s para reconectar...
+timeout /t 3 /nobreak >nul
+goto :loop
 
 :end
 endlocal
