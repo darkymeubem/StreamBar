@@ -11,3 +11,7 @@ CLAUDE.md
 
 # Playwright MCP (screenshots temporários)
 .playwright-mcp/
+
+# Fragmentos temporários do yt-dlp (nomes --FragN gerados quando cwd é o server/)
+server/--Frag*
+--Frag*

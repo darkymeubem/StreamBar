@@ -1,4 +1,5 @@
 import { spawn, ChildProcess } from "child_process";
+import os from "os";
 import { StatusResponse } from "../types/index";
 
 const STREAM_OUTPUT =
@@ -69,7 +70,7 @@ class FFmpegService {
   startYouTube(url: string): void {
     this.stopStream();
 
-    const ytdlp = spawn("yt-dlp", ["--js-runtimes", "node", "-o", "-", "-f", "best[ext=mp4]/best", url]);
+    const ytdlp = spawn("yt-dlp", ["--js-runtimes", "node", "-o", "-", "-f", "best[ext=mp4]/best", url], { cwd: os.tmpdir() });
     const ffmpeg = spawn("ffmpeg", ["-i", "pipe:0", ...ENCODE_ARGS, STREAM_OUTPUT]);
 
     // Pipe yt-dlp stdout into ffmpeg stdin
