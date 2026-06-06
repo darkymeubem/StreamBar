@@ -2,19 +2,15 @@
  * StreamBar — Mock TV Agent (Windows)
  * Simula o tv-agent Python para testes no Windows.
  * Publica status e métricas via MQTT a cada 5s.
+ * Assina tv/{TV_ID}/command e simula stop/start do mpv.
  *
  * Uso:
  *   node mock-agent.js [IP_SERVIDOR] [TV_ID]
- *
- * Exemplos:
- *   node mock-agent.js 192.168.1.27 tv-01
- *   node mock-agent.js localhost tv-notebook
  */
 
 const path = require('path');
 const os   = require('os');
 
-// Procura mqtt no server/node_modules se não estiver instalado globalmente
 let mqtt;
 try {
   mqtt = require('mqtt');
@@ -27,14 +23,27 @@ const TV_ID     = process.argv[3] || 'tv-notebook';
 const BROKER    = `mqtt://${SERVER_IP}:1883`;
 const INTERVAL  = 5000;
 
+let simulatedStreaming = true;
+
 console.log(`\n[MockAgent] TV_ID=${TV_ID}  Broker=${BROKER}\n`);
 
 const client = mqtt.connect(BROKER, { reconnectPeriod: 3000 });
 
 client.on('connect', () => {
   console.log(`[MockAgent] Conectado ao broker`);
+  client.subscribe(`tv/${TV_ID}/command`);
   publish();
   setInterval(publish, INTERVAL);
+});
+
+client.on('message', (_topic, message) => {
+  try {
+    const { action } = JSON.parse(message.toString());
+    console.log(`[MockAgent] Comando recebido: ${action}`);
+    simulatedStreaming = action === 'start';
+  } catch {
+    console.error('[MockAgent] Payload de comando inválido');
+  }
 });
 
 client.on('error', (err) => {
@@ -56,18 +65,18 @@ function getCpu() {
 
 function publish() {
   const status = {
-    status: 'online',
-    isStreaming: true,   // simula mpv reproduzindo
-    timestamp: Date.now(),
+    status:      'online',
+    isStreaming: simulatedStreaming,
+    timestamp:   Date.now(),
   };
 
   const metrics = {
     cpu:         getCpu(),
-    temperature: Math.round(45 + Math.random() * 15), // 45–60°C simulado
+    temperature: Math.round(45 + Math.random() * 15),
   };
 
   client.publish(`tv/${TV_ID}/status`,  JSON.stringify(status));
   client.publish(`tv/${TV_ID}/metrics`, JSON.stringify(metrics));
 
-  console.log(`[MockAgent] Publicado — CPU: ${metrics.cpu}%  Temp: ${metrics.temperature}°C`);
+  console.log(`[MockAgent] Publicado — CPU: ${metrics.cpu}%  Temp: ${metrics.temperature}°C  Streaming: ${simulatedStreaming}`);
 }
