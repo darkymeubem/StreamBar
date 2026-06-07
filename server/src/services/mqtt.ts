@@ -20,9 +20,13 @@ class MqttService {
   }
 
   connect(): void {
+    const username = process.env.MQTT_USERNAME;
+    const password = process.env.MQTT_PASSWORD;
+
     const client = mqtt.connect(BROKER_URL, {
       reconnectPeriod: 3000,
       connectTimeout: 10000,
+      ...(username && password ? { username, password } : {}),
     });
 
     this.client = client;

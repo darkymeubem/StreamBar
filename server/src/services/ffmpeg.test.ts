@@ -25,7 +25,7 @@ function makeProc(autoKill = true) {
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 describe('FFmpegService — watchdog', () => {
-  let ffmpegService: import('./ffmpeg').FFmpegService;
+  let ffmpegService: Awaited<typeof import('./ffmpeg')>['ffmpegService'];
 
   beforeEach(async () => {
     vi.useFakeTimers();

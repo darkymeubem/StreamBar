@@ -23,7 +23,7 @@ export default function App() {
   const [tab, setTab]                     = useState<Tab>('home');
   const [pendingUrl, setPendingUrl]       = useState<string | null>(null);
   const [pendingType, setPendingType]     = useState<SourceType>('youtube');
-  const { tvs, connected }               = useSocket();
+  const { tvs, connected, streamError, clearStreamError } = useSocket();
   const { status, refresh }              = useStreamStatus();
   const { metrics, events, loading }     = useAnalytics();
   const isLive = status?.isStreaming ?? false;
@@ -82,6 +82,19 @@ export default function App() {
           </button>
         ))}
       </nav>
+
+      {/* Banner de erro de stream */}
+      {streamError && (
+        <div className="bg-[rgba(220,38,38,0.08)] border-b border-[rgba(220,38,38,0.25)] px-5 py-2.5 flex items-center justify-between gap-4 shrink-0">
+          <p className="text-sm font-semibold text-[#DC2626]">
+            Falha no stream — FFmpeg encerrou após 3 tentativas de restart. Inicie um novo stream manualmente.
+          </p>
+          <button onClick={clearStreamError}
+            className="text-[#DC2626] hover:text-[#b91c1c] text-lg leading-none shrink-0 font-bold">
+            ✕
+          </button>
+        </div>
+      )}
 
       {/* Content */}
       <main className="flex-1 p-4 sm:p-6 min-h-0 overflow-y-auto">

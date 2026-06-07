@@ -1,11 +1,17 @@
+import fs from 'fs';
+import path from 'path';
 import { TVState } from '../types/index';
 import { telemetryBus } from './bus';
 import { insertEvent } from './db';
 
-const TIMEOUT_MS = Number(process.env.TV_OFFLINE_TIMEOUT_MS ?? '15000');
+const TIMEOUT_MS  = Number(process.env.TV_OFFLINE_TIMEOUT_MS ?? '15000');
+const DATA_DIR    = path.join(__dirname, '..', '..', 'data');
+const STORE_FILE  = path.join(DATA_DIR, 'tv-store.json');
+const PERSIST_DEBOUNCE_MS = 2000;
 
-const store = new Map<string, TVState>();
+const store  = new Map<string, TVState>();
 const timers = new Map<string, NodeJS.Timeout>();
+let persistTimer: NodeJS.Timeout | null = null;
 
 function defaultState(id: string): TVState {
   return {
@@ -17,6 +23,42 @@ function defaultState(id: string): TVState {
     lastSeen: new Date(),
   };
 }
+
+function schedulePersist(): void {
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    try {
+      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+      const ids = Array.from(store.keys()).map(id => ({ id }));
+      fs.writeFileSync(STORE_FILE, JSON.stringify(ids));
+    } catch (err) {
+      console.warn(`[TVStore] falha ao persistir: ${err}`);
+    }
+  }, PERSIST_DEBOUNCE_MS);
+}
+
+function loadPersistedStore(): void {
+  try {
+    const raw = fs.readFileSync(STORE_FILE, 'utf8');
+    const tvs = JSON.parse(raw) as Array<{ id: string }>;
+    for (const { id } of tvs) {
+      store.set(id, {
+        id,
+        status: 'offline', // será atualizado no próximo heartbeat
+        isStreaming: false,
+        cpu: null,
+        temperature: null,
+        lastSeen: new Date(),
+      });
+    }
+    console.log(`[TVStore] ${tvs.length} TV(s) carregadas do disco`);
+  } catch {
+    // arquivo não existe ainda — primeira execução
+  }
+}
+
+// Carrega no startup
+loadPersistedStore();
 
 export function upsert(
   id: string,
@@ -41,6 +83,7 @@ export function upsert(
   }, TIMEOUT_MS);
 
   timers.set(id, timer);
+  schedulePersist();
   return updated;
 }
 

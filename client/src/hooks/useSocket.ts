@@ -7,6 +7,7 @@ let socket: Socket | null = null;
 export function useSocket() {
   const [tvs, setTvs] = useState<Map<string, TVState>>(new Map());
   const [connected, setConnected] = useState(false);
+  const [streamError, setStreamError] = useState<string | null>(null);
 
   useEffect(() => {
     socket = io({ transports: ['websocket'] });
@@ -31,11 +32,15 @@ export function useSocket() {
       });
     });
 
+    socket.on('stream:error', ({ reason }: { reason: string }) => {
+      setStreamError(reason);
+    });
+
     return () => {
       socket?.disconnect();
       socket = null;
     };
   }, []);
 
-  return { tvs: Array.from(tvs.values()), connected };
+  return { tvs: Array.from(tvs.values()), connected, streamError, clearStreamError: () => setStreamError(null) };
 }

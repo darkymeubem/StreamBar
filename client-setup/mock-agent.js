@@ -18,16 +18,22 @@ try {
   mqtt = require(path.join(__dirname, '..', 'server', 'node_modules', 'mqtt'));
 }
 
-const SERVER_IP = process.argv[2] || 'localhost';
-const TV_ID     = process.argv[3] || 'tv-notebook';
-const BROKER    = `mqtt://${SERVER_IP}:1883`;
-const INTERVAL  = 5000;
+const SERVER_IP      = process.argv[2] || 'localhost';
+const TV_ID          = process.argv[3] || 'tv-notebook';
+const BROKER         = `mqtt://${SERVER_IP}:1883`;
+const INTERVAL       = 5000;
+const MQTT_USERNAME  = process.env.MQTT_USERNAME;
+const MQTT_PASSWORD  = process.env.MQTT_PASSWORD;
 
 let simulatedStreaming = true;
 
 console.log(`\n[MockAgent] TV_ID=${TV_ID}  Broker=${BROKER}\n`);
 
-const client = mqtt.connect(BROKER, { reconnectPeriod: 3000 });
+const mqttOpts = {
+  reconnectPeriod: 3000,
+  ...(MQTT_USERNAME && MQTT_PASSWORD ? { username: MQTT_USERNAME, password: MQTT_PASSWORD } : {}),
+};
+const client = mqtt.connect(BROKER, mqttOpts);
 
 client.on('connect', () => {
   console.log(`[MockAgent] Conectado ao broker`);

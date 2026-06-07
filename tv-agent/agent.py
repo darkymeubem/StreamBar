@@ -34,6 +34,8 @@ TV_ID             = os.environ.get("TV_ID", "tv-01")
 MQTT_BROKER_RAW   = os.environ.get("MQTT_BROKER", "localhost:1883")
 PUBLISH_INTERVAL  = float(os.environ.get("PUBLISH_INTERVAL", "5"))
 MPV_SOCKET        = os.environ.get("MPV_SOCKET", "/tmp/mpv.sock")
+MQTT_USERNAME     = os.environ.get("MQTT_USERNAME")
+MQTT_PASSWORD     = os.environ.get("MQTT_PASSWORD")
 
 _broker_parts = MQTT_BROKER_RAW.replace("mqtt://", "").split(":")
 MQTT_HOST = _broker_parts[0]
@@ -120,6 +122,8 @@ def handle_command(payload: dict) -> None:
 
 def build_client() -> mqtt.Client:
     client = mqtt.Client(client_id=f"tv-agent-{TV_ID}")
+    if MQTT_USERNAME and MQTT_PASSWORD:
+        client.username_pw_set(MQTT_USERNAME, MQTT_PASSWORD)
 
     def on_connect(c, _userdata, _flags, rc):
         if rc == 0:
