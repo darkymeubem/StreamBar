@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { StreamStatus, SourceType } from '../types';
+import { apiFetch } from '../lib/api';
 import { useUptime } from '../hooks/useUptime';
 
 interface Props {
@@ -24,7 +25,7 @@ export function StreamControl({ status, onRefresh }: Props) {
     if (!url.trim()) return;
     setLoading(true);
     try {
-      await fetch('/api/source', {
+      await apiFetch('/api/source', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ type: sourceType, url: url.trim() }),
@@ -39,7 +40,7 @@ export function StreamControl({ status, onRefresh }: Props) {
   async function handleStop() {
     setLoading(true);
     try {
-      await fetch('/api/stop', { method: 'POST' });
+      await apiFetch('/api/stop', { method: 'POST' });
       setTimeout(onRefresh, 500);
     } finally {
       setLoading(false);

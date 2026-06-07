@@ -95,26 +95,36 @@ def get_temperature() -> float | None:
     return None
 
 
+mpv_should_run: bool = False  # controlado por comandos MQTT
+
+
 def _mpv_running() -> bool:
     """Retorna True se já existe um processo mpv rodando."""
     result = subprocess.run(["pgrep", "--exact", "mpv"], capture_output=True)
     return result.returncode == 0
 
 
+def _spawn_mpv() -> None:
+    subprocess.Popen(
+        ["mpv", STREAM_URL, "--demuxer-max-bytes=500K", "--fullscreen"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
 def handle_command(payload: dict) -> None:
+    global mpv_should_run
     action = payload.get("action")
     if action == "stop":
+        mpv_should_run = False
         subprocess.run(["pkill", "--exact", "mpv"], check=False)
         log.info("mpv encerrado por comando remoto")
     elif action == "start":
+        mpv_should_run = True
         if _mpv_running():
             log.info("mpv já está rodando — comando start ignorado")
             return
-        subprocess.Popen(
-            ["mpv", STREAM_URL, "--demuxer-max-bytes=500K", "--fullscreen"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        _spawn_mpv()
         log.info(f"mpv iniciado por comando remoto — {STREAM_URL}")
 
 
@@ -164,6 +174,11 @@ def run():
 
     while True:
         try:
+            # Watchdog: reinicia mpv se caiu inesperadamente
+            if mpv_should_run and not _mpv_running():
+                log.warning("mpv caiu inesperadamente — reiniciando")
+                _spawn_mpv()
+
             streaming = is_mpv_streaming()
             cpu       = get_cpu_percent()
             temp      = get_temperature()

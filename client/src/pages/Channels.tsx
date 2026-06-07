@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import type { Channel, SearchResult, SourceType } from '../types';
+import { apiFetch } from '../lib/api';
 
 function ytThumb(url: string): string | null {
   try {
@@ -55,7 +56,7 @@ export function Channels({ onPlay }: Props) {
     setSaving(true);
     setSaveErr('');
     try {
-      const res = await fetch('/api/channels', {
+      const res = await apiFetch('/api/channels', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: saveName.trim(), type: saveType, url: saveUrl.trim() }),
@@ -73,12 +74,12 @@ export function Channels({ onPlay }: Props) {
   }
 
   async function deleteChannel(id: number) {
-    await fetch(`/api/channels/${id}`, { method: 'DELETE' });
+    await apiFetch(`/api/channels/${id}`, { method: 'DELETE' });
     setChannels(prev => prev.filter(c => c.id !== id));
   }
 
   async function saveFromSearch(r: SearchResult) {
-    await fetch('/api/channels', {
+    await apiFetch('/api/channels', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: r.title, type: 'youtube', url: r.url }),

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { TVState } from '../types';
+import { apiFetch } from '../lib/api';
 
 function Bar({ value, max, color }: { value: number; max: number; color: string }) {
   const pct = Math.min(100, Math.round((value / max) * 100));
@@ -26,7 +27,7 @@ export function TVCard({ tv }: { tv: TVState }) {
     setLoading(action);
     setCmdError(null);
     try {
-      const res = await fetch(`/api/tv/${tv.id}/${action}`, { method: 'POST' });
+      const res = await apiFetch(`/api/tv/${tv.id}/${action}`, { method: 'POST' });
       if (!res.ok) {
         const body = await res.json().catch(() => ({})) as { error?: string };
         setCmdError(body.error ?? `Erro ${res.status}`);

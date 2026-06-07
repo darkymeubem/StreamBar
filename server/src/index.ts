@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import express, { Request, Response } from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import { createServer } from 'http';
 import { spawn } from 'child_process';
@@ -8,6 +8,7 @@ import analyticsRouter from './routes/analytics';
 import channelsRouter from './routes/channels';
 import searchRouter from './routes/search';
 import tvRouter from './routes/tv';
+import { requireAuth } from './middleware/auth';
 import { initSocket } from './services/socket';
 import { mqttService } from './services/mqtt';
 import { getAll } from './services/tv-store';
@@ -31,6 +32,14 @@ updateYtDlp();
 const app = express();
 app.use(cors());
 app.use(express.json());
+
+// Protege todos os métodos mutáveis (POST, DELETE, PUT, PATCH) em /api
+// GET é livre — o frontend precisa de /api/status, /api/tvs, etc. sem credencial
+app.use('/api', (req: Request, res: Response, next: NextFunction): void => {
+  if (req.method === 'GET') { next(); return; }
+  requireAuth(req, res, next);
+});
+
 app.use('/api', sourceRouter);
 app.use('/api/analytics', analyticsRouter);
 app.use('/api/channels', channelsRouter);

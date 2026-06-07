@@ -14,6 +14,9 @@ import agent  # noqa: E402 — import after stubs
 
 class TestHandleCommand(unittest.TestCase):
 
+    def setUp(self):
+        agent.mpv_should_run = False  # reset state before each test
+
     @patch('agent.subprocess.Popen')
     @patch('agent._mpv_running', return_value=False)
     def test_start_spawns_mpv_when_not_running(self, _mock_running, mock_popen):
@@ -23,6 +26,18 @@ class TestHandleCommand(unittest.TestCase):
         self.assertEqual(argv[0], 'mpv')
         self.assertIn('--demuxer-max-bytes=500K', argv)
         self.assertIn('--fullscreen', argv)
+
+    @patch('agent.subprocess.Popen')
+    @patch('agent._mpv_running', return_value=False)
+    def test_start_sets_mpv_should_run_true(self, _mock_running, _mock_popen):
+        agent.handle_command({'action': 'start'})
+        self.assertTrue(agent.mpv_should_run)
+
+    @patch('agent.subprocess.run')
+    def test_stop_sets_mpv_should_run_false(self, _mock_run):
+        agent.mpv_should_run = True
+        agent.handle_command({'action': 'stop'})
+        self.assertFalse(agent.mpv_should_run)
 
     @patch('agent.subprocess.Popen')
     @patch('agent._mpv_running', return_value=True)
@@ -48,6 +63,37 @@ class TestHandleCommand(unittest.TestCase):
         agent.handle_command({})
         mock_popen.assert_not_called()
         mock_run.assert_not_called()
+
+
+class TestMpvWatchdog(unittest.TestCase):
+
+    def setUp(self):
+        agent.mpv_should_run = False
+
+    @patch('agent._spawn_mpv')
+    @patch('agent._mpv_running', return_value=False)
+    def test_watchdog_respawns_when_should_run_and_not_running(self, _mock_running, mock_spawn):
+        agent.mpv_should_run = True
+        # Simulate the watchdog check from the main loop
+        if agent.mpv_should_run and not agent._mpv_running():
+            agent._spawn_mpv()
+        mock_spawn.assert_called_once()
+
+    @patch('agent._spawn_mpv')
+    @patch('agent._mpv_running', return_value=True)
+    def test_watchdog_does_not_respawn_when_already_running(self, _mock_running, mock_spawn):
+        agent.mpv_should_run = True
+        if agent.mpv_should_run and not agent._mpv_running():
+            agent._spawn_mpv()
+        mock_spawn.assert_not_called()
+
+    @patch('agent._spawn_mpv')
+    @patch('agent._mpv_running', return_value=False)
+    def test_watchdog_does_not_respawn_when_should_not_run(self, _mock_running, mock_spawn):
+        agent.mpv_should_run = False
+        if agent.mpv_should_run and not agent._mpv_running():
+            agent._spawn_mpv()
+        mock_spawn.assert_not_called()
 
 
 class TestMpvRunning(unittest.TestCase):

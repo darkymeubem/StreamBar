@@ -105,11 +105,12 @@ class FFmpegService {
     }
 
     ytdlp.on("close", (code: number | null) => {
-      console.log(`[${timestamp()}] [FFmpegService] yt-dlp encerrou com código ${code}`);
       this.ytdlpProcess = null;
-      if (code === 0 && this.ffmpegProcess) {
-        console.log(`[${timestamp()}] [FFmpegService] vídeo concluído — encerrando stream`);
-        this.ffmpegProcess.kill("SIGTERM");
+      if (code === 0) {
+        console.log(`[${timestamp()}] [FFmpegService] yt-dlp: vídeo concluído — encerrando stream`);
+        if (this.ffmpegProcess) this.ffmpegProcess.kill("SIGTERM");
+      } else {
+        console.error(`[${timestamp()}] [FFmpegService] yt-dlp falhou (code=${code}) — possível URL inválida, bloqueio ou yt-dlp desatualizado (rode yt-dlp -U)`);
       }
     });
 
