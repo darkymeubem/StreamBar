@@ -10,6 +10,8 @@ Essas ferramentas precisam estar instaladas na máquina **antes** de rodar qualq
 
 ### Node.js 20
 
+> **Ambiente:** dev + prod · **Agente:** servidor
+
 **Ubuntu/Debian:**
 ```bash
 curl -fsSL https://deb.nodesource.com/setup_20.x | sudo bash -
@@ -30,6 +32,8 @@ Baixe o instalador LTS em nodejs.org. Marque "Add to PATH" durante a instalaçã
 
 ### Python 3.11+
 
+> **Ambiente:** dev + prod · **Agente:** servidor, TV Box
+
 **Ubuntu/Debian:**
 ```bash
 sudo apt-get install -y python3 python3-pip python3-venv
@@ -47,6 +51,8 @@ Baixe em python.org. Marque "Add Python to PATH" durante a instalação.
 ---
 
 ### FFmpeg
+
+> **Ambiente:** dev + prod · **Agente:** servidor
 
 **Ubuntu/Debian:**
 ```bash
@@ -66,6 +72,8 @@ Extraia e adicione a pasta `bin/` ao PATH do sistema.
 ---
 
 ### yt-dlp
+
+> **Ambiente:** dev + prod · **Agente:** servidor
 
 Instale sempre como binário — é atualizado com mais frequência que o pacote pip.
 
@@ -91,6 +99,8 @@ yt-dlp --version
 
 ### Mosquitto (broker MQTT)
 
+> **Ambiente:** dev + prod · **Agente:** servidor
+
 **Ubuntu/Debian:**
 ```bash
 sudo apt-get install -y mosquitto mosquitto-clients
@@ -111,7 +121,9 @@ Após instalar, o serviço `Mosquitto Broker` aparece no Gerenciador de Serviço
 
 ---
 
-### mpv (apenas TV Boxes / produção)
+### mpv
+
+> **Ambiente:** prod · **Agente:** TV Box
 
 ```bash
 sudo apt-get install -y mpv
@@ -123,6 +135,8 @@ mpv --version
 ---
 
 ## Verificação rápida
+
+> **Ambiente:** dev + prod · **Agente:** servidor
 
 Rode esse bloco para confirmar que tudo está instalado corretamente:
 
@@ -140,74 +154,84 @@ mosquitto -v     # ou: mosquitto --version
 
 ### 1. Variáveis de ambiente
 
+> **Ambiente:** dev · **Agente:** servidor, TV Box, cliente
+
+O projeto tem **três arquivos `.env`**, cada um para um agente diferente:
+
+| Arquivo | Agente | Criado a partir de |
+|---|---|---|
+| `.env` (raiz do projeto) | servidor + TV Agent | `.env.example` |
+| `client/.env` | cliente (Vite) | `client/.env.example` |
+| `server/.env` | servidor isolado (legado) | `server/.env.example` |
+
+**Use `.env` da raiz como fonte-verdade.** O `server/.env.example` é mais antigo e está incompleto.
+
 ```bash
-# Raiz do projeto — cria o .env unificado
+# Na raiz do projeto
 cp .env.example .env
 ```
 
 Abra `.env` e preencha no mínimo:
 
 ```
-API_TOKEN=qualquer-string-para-dev     # pode ser "dev-token"
+API_TOKEN=dev-token                    # pode ser qualquer string em dev
 SUPABASE_URL=https://<project>.supabase.co
 SUPABASE_ANON_KEY=<chave>
-MQTT_USERNAME=                         # deixe em branco se o broker estiver anônimo
+MQTT_USERNAME=                         # deixe em branco para broker sem auth
 MQTT_PASSWORD=
 ```
 
-O `server/.env.example` também existe para quem sobe só o servidor isolado — use o `.env` da raiz como fonte-verdade.
-
 ### 2. Mosquitto (broker MQTT)
 
-Para dev, rode o broker sem autenticação:
+> **Ambiente:** dev · **Agente:** servidor
+
+Use o arquivo de config sem autenticação já incluso no repositório:
 
 ```bash
-# Linux / macOS
-mosquitto -v
+# Linux / macOS — rode na raiz do projeto
+mosquitto -v -c infra/mosquitto/mosquitto-dev.conf
 
-# Windows (PowerShell, com Mosquitto instalado)
-mosquitto -v
+# Windows (PowerShell) — rode na raiz do projeto
+mosquitto -v -c infra\mosquitto\mosquitto-dev.conf
 ```
 
-Ou deixe o serviço do sistema rodando — ele sobe na porta 1883 por padrão.
+Isso sobe o broker na porta 1883 com `allow_anonymous true`, sem precisar tocar nas configs do sistema.
 
-> Para desabilitar auth em dev, edite (ou crie) `/etc/mosquitto/conf.d/local.conf`:
-> ```
-> listener 1883
-> allow_anonymous true
-> ```
+> Se preferir deixar o serviço do sistema sempre rodando, certifique-se de que ele está configurado com `allow_anonymous true` — o config de produção (`infra/mosquitto/mosquitto.conf`) tem autenticação habilitada e **não** deve ser copiado para dev.
 
 ### 3. Backend (Node.js)
 
+> **Ambiente:** dev · **Agente:** servidor
+
+O servidor lê variáveis de `server/.env`. Como a fonte-verdade é `.env` na raiz, copie-o:
+
 ```bash
+# Na raiz do projeto
+cp .env server/.env
+
 cd server
 npm install
 npm run dev        # ts-node-dev com hot-reload na porta 3000
 ```
 
-Variáveis lidas de `server/.env` (ou do `.env` da raiz se você usar um link simbólico).  
-Se preferir apontar direto para o `.env` raiz:
-
-```bash
-cd server
-cp ../.env .env    # ou crie um link: ln -s ../.env .env
-npm run dev
-```
-
 ### 4. Frontend (React + Vite)
 
+> **Ambiente:** dev · **Agente:** cliente
+
 ```bash
-cd client
-npm install
+# Na raiz do projeto
+cp client/.env.example client/.env
 ```
 
-Crie `client/.env` com o mesmo `API_TOKEN` que o servidor:
+Abra `client/.env` e coloque o mesmo token do servidor:
 
 ```
 VITE_API_TOKEN=dev-token
 ```
 
 ```bash
+cd client
+npm install
 npm run dev        # dev server na porta 5173
 ```
 
@@ -215,22 +239,31 @@ Acesse em `http://localhost:5173`.
 
 ### 5. TV Agent (Python)
 
+> **Ambiente:** dev · **Agente:** TV Box
+
 ```bash
 cd tv-agent
 python3 -m venv venv
 source venv/bin/activate          # Windows: venv\Scripts\activate
 pip install -r requirements.txt
+```
 
-# Variáveis mínimas para dev
-export TV_ID=tv-local
-export MQTT_BROKER=localhost:1883
-export STREAM_URL=tcp://127.0.0.1:1234
-export PUBLISH_INTERVAL=5
+As variáveis do agente ficam em `.env` (raiz), mas para rodar em dev você pode exportar diretamente:
+
+```bash
+export TV_ID=tv-local          # ID único desta TV — vira parte dos tópicos MQTT: tv/tv-local/status, tv/tv-local/metrics
+export MQTT_BROKER=localhost:1883  # host:porta do broker MQTT
+export STREAM_URL=tcp://127.0.0.1:1234  # URL passada ao mpv quando o backend mandar um comando "start"
+export PUBLISH_INTERVAL=5      # intervalo em segundos entre cada publicação de heartbeat/métricas
 
 python agent.py
 ```
 
+> `STREAM_URL` tem default derivado do `MQTT_BROKER` (`tcp://<host>:1234`), então em dev com broker local ela pode ser omitida.
+
 ### 6. Monitorar MQTT em dev
+
+> **Ambiente:** dev · **Agente:** servidor
 
 ```bash
 mosquitto_sub -h localhost -t "tv/#" -v
@@ -240,11 +273,19 @@ mosquitto_sub -h localhost -t "tv/#" -v
 
 ## Testes
 
-```bash
-# Backend
-cd server && npm test
+### Backend
 
-# TV Agent
+> **Ambiente:** dev · **Agente:** servidor
+
+```bash
+cd server && npm test
+```
+
+### TV Agent
+
+> **Ambiente:** dev · **Agente:** TV Box
+
+```bash
 cd tv-agent && python -m pytest test_agent.py -v
 ```
 
@@ -263,6 +304,8 @@ cd tv-agent && python -m pytest test_agent.py -v
 ```
 
 ### Setup automático (servidor central)
+
+> **Ambiente:** prod · **Agente:** servidor
 
 Execute uma única vez em um servidor Ubuntu 22.04 / Debian 12:
 
@@ -285,6 +328,8 @@ Se preferir controle total:
 
 #### 1. Dependências do sistema
 
+> **Ambiente:** prod · **Agente:** servidor
+
 ```bash
 apt-get install -y curl git ffmpeg mosquitto mosquitto-clients \
     python3 python3-pip python3-venv ufw
@@ -301,11 +346,15 @@ chmod +x /usr/local/bin/yt-dlp
 
 #### 2. Usuário de serviço
 
+> **Ambiente:** prod · **Agente:** servidor
+
 ```bash
 useradd --system --no-create-home --shell /bin/false streambar
 ```
 
 #### 3. Código e build
+
+> **Ambiente:** prod · **Agente:** servidor
 
 ```bash
 git clone https://github.com/darkymeubem/StreamBar.git /opt/streambar
@@ -319,9 +368,18 @@ chown -R streambar:streambar /opt/streambar
 
 #### 4. Variáveis de ambiente
 
+> **Ambiente:** prod · **Agente:** servidor, TV Agent, cliente
+
+Em produção cada agente precisa do seu arquivo:
+
+| Arquivo | Agente |
+|---|---|
+| `/opt/streambar/.env` | servidor + TV Agent |
+| `/opt/streambar/client/.env` | cliente (build de produção) |
+
 ```bash
-cp /opt/streambar/server/.env.example /opt/streambar/server/.env
-nano /opt/streambar/server/.env   # preencha Supabase, API_TOKEN, MQTT_*
+cp /opt/streambar/.env.example /opt/streambar/.env
+nano /opt/streambar/.env   # preencha Supabase, API_TOKEN, MQTT_*
 ```
 
 Gere o `API_TOKEN` com:
@@ -330,7 +388,19 @@ Gere o `API_TOKEN` com:
 openssl rand -hex 32
 ```
 
+Para o cliente (se servido como build estático):
+
+```bash
+cp /opt/streambar/client/.env.example /opt/streambar/client/.env
+# Coloque o mesmo API_TOKEN gerado acima em VITE_API_TOKEN
+nano /opt/streambar/client/.env
+```
+
+> Após editar `client/.env` é preciso rebuildar o frontend: `cd /opt/streambar/client && npm run build`
+
 #### 5. Mosquitto com autenticação
+
+> **Ambiente:** prod · **Agente:** servidor
 
 ```bash
 sudo bash /opt/streambar/infra/mosquitto/setup-auth.sh
@@ -346,6 +416,8 @@ systemctl restart mosquitto
 
 #### 6. Firewall
 
+> **Ambiente:** prod · **Agente:** servidor
+
 ```bash
 ufw allow 22/tcp    comment "SSH"
 ufw allow 3000/tcp  comment "StreamBar API"
@@ -355,6 +427,8 @@ ufw --force enable
 ```
 
 #### 7. Serviço systemd do servidor
+
+> **Ambiente:** prod · **Agente:** servidor
 
 ```bash
 cp /opt/streambar/infra/systemd/streambar-server.service /etc/systemd/system/
@@ -374,15 +448,17 @@ journalctl -u streambar-server -f
 
 ### Setup nas TV Boxes
 
-Cada TV Box roda dois serviços: o player (`mpv`) e o agente Python.
-
 #### 1. Dependências
+
+> **Ambiente:** prod · **Agente:** TV Box
 
 ```bash
 apt-get install -y mpv python3 python3-venv
 ```
 
 #### 2. Código do agente
+
+> **Ambiente:** prod · **Agente:** TV Box
 
 ```bash
 git clone https://github.com/darkymeubem/StreamBar.git /opt/streambar
@@ -392,6 +468,8 @@ venv/bin/pip install -r requirements.txt
 ```
 
 #### 3. Serviços systemd
+
+> **Ambiente:** prod · **Agente:** TV Box
 
 Edite `infra/systemd/tv-agent.service` e `tv-player.service` com o IP real do servidor e o ID da TV:
 
@@ -428,6 +506,8 @@ systemctl start tv-agent tv-player
 ---
 
 ## Checklist de diagnóstico
+
+> **Ambiente:** prod · **Agente:** servidor
 
 ```bash
 # Servidor rodando?

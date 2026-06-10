@@ -12,10 +12,18 @@ interface Props {
 }
 
 function timeAgo(iso: string): string {
-  const diff = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
-  if (diff < 60)   return `${diff}s atrás`;
-  if (diff < 3600) return `${Math.floor(diff / 60)}min atrás`;
-  return `${Math.floor(diff / 3600)}h atrás`;
+  const diff   = Math.floor((Date.now() - new Date(iso).getTime()) / 1000);
+  const mins   = Math.floor(diff / 60);
+  const hours  = Math.floor(diff / 3600);
+  const days   = Math.floor(diff / 86400);
+  const months = Math.floor(days / 30);
+  const years  = Math.floor(days / 365);
+  if (years  > 0) return `${years}a atrás`;
+  if (months > 0) return `${months}m atrás`;
+  if (days   > 0) return `${days}d atrás`;
+  if (hours  > 0) return `${hours}h atrás`;
+  if (mins   > 0) return `${mins}min atrás`;
+  return `${diff}s atrás`;
 }
 
 const EVENT_META: Record<string, { label: string; color: string; bg: string }> = {

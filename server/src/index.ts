@@ -19,7 +19,8 @@ function updateYtDlp(): void {
   const proc = spawn('yt-dlp', ['-U'], { stdio: 'pipe' });
   proc.stdout?.on('data', (d: Buffer) => process.stdout.write(d));
   proc.on('close', (code) => {
-    if (code === 0) console.log(`[${ts()}] [Server] yt-dlp atualizado`);
+    if (code === 0) console.log(`[${ts()}] [Server] yt-dlp já está na versão mais recente`);
+    else if (code === 100) console.log(`[${ts()}] [Server] yt-dlp atualizado com sucesso`);
     else console.warn(`[${ts()}] [Server] yt-dlp -U encerrou com código ${code}`);
   });
   proc.on('error', () => {
