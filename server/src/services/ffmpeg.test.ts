@@ -6,9 +6,18 @@ import { EventEmitter } from 'events';
 vi.mock('child_process', () => ({ spawn: vi.fn() }));
 vi.mock('os', () => ({ default: { tmpdir: () => '/tmp' } }));
 vi.mock('./bus', () => ({ telemetryBus: { emit: vi.fn() } }));
+vi.mock('fs', () => ({
+  default: {
+    statSync: vi.fn(),
+    unlink: vi.fn((_p: string, cb?: () => void) => cb && cb()),
+  },
+}));
 
 import { spawn } from 'child_process';
+import fs from 'fs';
 import { telemetryBus } from './bus';
+
+const HEAD_START_POLL_MS = 250;
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -40,6 +49,7 @@ describe('FFmpegService — watchdog', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it('reinicia IPTV após crash inesperado (code=1, signal=null)', async () => {
@@ -132,5 +142,39 @@ describe('FFmpegService — watchdog', () => {
     await Promise.resolve();
 
     expect(spawn).toHaveBeenCalledTimes(1); // sem restart
+  });
+
+  it('YouTube: baixa para arquivo e só transmite após o head-start', async () => {
+    // metadata via fetch não deve bater na rede real
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('no-net'))));
+
+    vi.mocked(spawn).mockImplementation(() => makeProc(false));
+
+    // arquivo ainda vazio
+    vi.mocked(fs.statSync).mockReturnValue({ size: 0 } as any);
+
+    ffmpegService.startYouTube('https://youtu.be/abc');
+
+    // só o yt-dlp (download) foi spawnado; ffmpeg ainda não
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(spawn).mock.calls[0][0]).toBe('yt-dlp');
+
+    // buffer insuficiente após um poll → segue só com yt-dlp
+    vi.advanceTimersByTime(HEAD_START_POLL_MS);
+    await Promise.resolve();
+    expect(spawn).toHaveBeenCalledTimes(1);
+
+    // buffer atinge o threshold → ffmpeg sobe lendo o MESMO arquivo, com -re
+    vi.mocked(fs.statSync).mockReturnValue({ size: 16 * 1024 * 1024 } as any);
+    vi.advanceTimersByTime(HEAD_START_POLL_MS);
+    await Promise.resolve();
+
+    expect(spawn).toHaveBeenCalledTimes(2);
+    const ytArgs = vi.mocked(spawn).mock.calls[0][1] as string[];
+    const [ffBin, ffArgs] = vi.mocked(spawn).mock.calls[1] as [string, string[]];
+    const tmpFile = ytArgs[ytArgs.indexOf('-o') + 1];
+    expect(ffBin).toBe('ffmpeg');
+    expect(ffArgs).toContain('-re');
+    expect(ffArgs[ffArgs.indexOf('-i') + 1]).toBe(tmpFile); // lê o arquivo que o yt-dlp baixou
   });
 });

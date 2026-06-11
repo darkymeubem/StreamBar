@@ -1,5 +1,7 @@
 import { spawn, ChildProcess } from "child_process";
 import os from "os";
+import fs from "fs";
+import path from "path";
 import { StatusResponse } from "../types/index";
 import { telemetryBus } from "./bus";
 
@@ -16,6 +18,11 @@ const ENCODE_ARGS = [
 
 const MAX_CRASHES      = 3;
 const RESTART_DELAY_MS = 3000;
+
+// Head-start: quanto baixar (yt-dlp → arquivo) antes de começar a transmitir.
+const HEAD_START_BYTES      = Number(process.env.YT_HEAD_START_BYTES ?? 8 * 1024 * 1024);
+const HEAD_START_TIMEOUT_MS = 30000;
+const HEAD_START_POLL_MS    = 250;
 
 function timestamp(): string {
   return new Date().toISOString();
@@ -50,6 +57,7 @@ class FFmpegService {
   private currentThumbnail: string | null = null;
   private startTime: Date | null = null;
   private crashCount = 0;
+  private currentTmpFile: string | null = null;
 
   private clearState(): void {
     this.currentType      = null;
@@ -58,6 +66,13 @@ class FFmpegService {
     this.currentThumbnail = null;
     this.startTime        = null;
     this.crashCount       = 0;
+    if (this.currentTmpFile) {
+      const f = this.currentTmpFile;
+      this.currentTmpFile = null;
+      // best-effort — no Windows pode falhar se o processo ainda segura o arquivo;
+      // nesse caso o tmp órfão é limpo pelo SO.
+      fs.unlink(f, () => { /* noop */ });
+    }
   }
 
   private scheduleRestart(): void {
@@ -91,32 +106,91 @@ class FFmpegService {
   startYouTube(url: string): void {
     this.stopStream();
 
-    const ytdlp  = spawn("yt-dlp", ["--js-runtimes", "node", "-o", "-", "-f", "best[ext=mp4]/best", url], { cwd: os.tmpdir() });
-    const ffmpeg = spawn("ffmpeg", ["-i", "pipe:0", ...ENCODE_ARGS, STREAM_OUTPUT]);
-    const thisFFmpeg = ffmpeg; // referência local para detectar handler stale
+    const tmpFile = path.join(os.tmpdir(), `streambar-yt-${Date.now()}.mp4`);
 
-    if (ytdlp.stdout && ffmpeg.stdin) {
-      ffmpeg.stdin.on("error", (err: Error) => {
-        if ((err as NodeJS.ErrnoException).code !== "EPIPE") {
-          console.error(`[${timestamp()}] [FFmpegService] [ERRO] -> ffmpeg stdin: ${err.message}`);
-        }
-      });
-      ytdlp.stdout.pipe(ffmpeg.stdin);
-    }
+    // yt-dlp baixa em velocidade total para um ARQUIVO (não pipe). Evita o estrangulamento
+    // que truncava vídeos longos: a conexão com o YouTube nunca fica ociosa esperando o
+    // player. O FFmpeg lê esse arquivo depois, com -re (ver spec youtube-buffer-stream).
+    const ytdlp = spawn(
+      "yt-dlp",
+      ["--js-runtimes", "node", "--no-part", "-f", "best[ext=mp4]/best", "-o", tmpFile, url],
+      { cwd: os.tmpdir() }
+    );
 
     ytdlp.on("close", (code: number | null) => {
       this.ytdlpProcess = null;
       if (code === 0) {
-        console.log(`[${timestamp()}] [FFmpegService] yt-dlp: vídeo concluído — encerrando stream`);
-        if (this.ffmpegProcess) this.ffmpegProcess.kill("SIGTERM");
-      } else {
+        console.log(`[${timestamp()}] [FFmpegService] yt-dlp: download concluído`);
+      } else if (code !== null) {
         console.error(`[${timestamp()}] [FFmpegService] yt-dlp falhou (code=${code}) — possível URL inválida, bloqueio ou yt-dlp desatualizado (rode yt-dlp -U)`);
       }
+      // NÃO mata o ffmpeg: ele segue lendo o arquivo já baixado até o fim real do vídeo.
     });
 
     ytdlp.on("error", (err: Error) => {
       console.error(`[${timestamp()}] [FFmpegService] [ERRO] -> yt-dlp: ${err.message}`);
     });
+
+    this.ytdlpProcess     = ytdlp;
+    this.currentTmpFile   = tmpFile;
+    this.currentType      = "youtube";
+    this.currentUrl       = url;
+    this.currentTitle     = null;
+    this.currentThumbnail = null;
+    this.startTime        = new Date();
+
+    fetchYouTubeMeta(url).then(({ title, thumbnail }) => {
+      if (this.currentUrl !== url) return; // stream trocou durante o fetch
+      if (title)     { this.currentTitle     = title;     console.log(`[${timestamp()}] [FFmpegService] título: ${title}`); }
+      if (thumbnail) { this.currentThumbnail = thumbnail; }
+    });
+
+    console.log(`[${timestamp()}] [FFmpegService] iniciando download YouTube — url: ${url}`);
+    this.waitForHeadStart(tmpFile, url);
+  }
+
+  // Espera baixar um buffer inicial antes de transmitir (head-start). Cancela se o stream
+  // for trocado/parado durante a espera (checa currentUrl, como o scheduleRestart).
+  private waitForHeadStart(file: string, url: string): void {
+    const startedAt = Date.now();
+
+    const poll = (): void => {
+      if (this.currentUrl !== url) return; // stream parado/trocado
+
+      let size = 0;
+      try { size = fs.statSync(file).size; } catch { size = 0; }
+      const downloadDone = this.ytdlpProcess === null;
+
+      if (size >= HEAD_START_BYTES || (downloadDone && size > 0)) {
+        this.startFFmpegFromFile(file, url);
+        return;
+      }
+      if (downloadDone && size === 0) {
+        console.error(`[${timestamp()}] [FFmpegService] download não produziu dados — abortando`);
+        telemetryBus.emit("stream:error", { reason: "yt_download_failed" });
+        this.stopStream();
+        return;
+      }
+      if (Date.now() - startedAt > HEAD_START_TIMEOUT_MS) {
+        console.error(`[${timestamp()}] [FFmpegService] head-start timeout (${HEAD_START_TIMEOUT_MS}ms) — buffer insuficiente`);
+        telemetryBus.emit("stream:error", { reason: "yt_headstart_timeout" });
+        this.stopStream();
+        return;
+      }
+      setTimeout(poll, HEAD_START_POLL_MS);
+    };
+
+    poll();
+  }
+
+  // FFmpeg lê o ARQUIVO LOCAL com -re. Como o download é muito mais rápido que 1x, o arquivo
+  // fica completo bem antes do playhead alcançá-lo. -re paceia a 1x sem estrangular nada —
+  // essencial p/ multicast (late-join no ponto ao vivo).
+  private startFFmpegFromFile(file: string, url: string): void {
+    if (this.currentUrl !== url) return;
+
+    const ffmpeg = spawn("ffmpeg", ["-re", "-i", file, ...ENCODE_ARGS, STREAM_OUTPUT]);
+    const thisFFmpeg = ffmpeg; // referência local para detectar handler stale
 
     ffmpeg.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
       if (this.ffmpegProcess !== thisFFmpeg) return; // handler stale
@@ -150,20 +224,8 @@ class FFmpegService {
       console.error(`[${timestamp()}] [FFmpegService] [ERRO] -> ffmpeg (YouTube): ${err.message}`);
     });
 
-    this.ytdlpProcess    = ytdlp;
-    this.ffmpegProcess   = ffmpeg;
-    this.currentType     = "youtube";
-    this.currentUrl      = url;
-    this.currentTitle    = null;
-    this.currentThumbnail = null;
-    this.startTime       = new Date();
-
-    fetchYouTubeMeta(url).then(({ title, thumbnail }) => {
-      if (title)     { this.currentTitle     = title;     console.log(`[${timestamp()}] [FFmpegService] título: ${title}`); }
-      if (thumbnail) { this.currentThumbnail = thumbnail; }
-    });
-
-    console.log(`[${timestamp()}] [FFmpegService] iniciando stream YouTube — url: ${url}`);
+    this.ffmpegProcess = ffmpeg;
+    console.log(`[${timestamp()}] [FFmpegService] head-start ok — transmitindo YouTube`);
   }
 
   startIPTV(url: string): void {
