@@ -29,6 +29,10 @@ class FFmpegManager extends EventEmitter {
     return this._status
   }
 
+  getSource(): Source | null {
+    return this.currentSource
+  }
+
   async start(source: Source): Promise<void> {
     // Kill any running process first
     await this.stop()

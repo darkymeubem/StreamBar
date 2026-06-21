@@ -1,7 +1,32 @@
-import { describe, it, expect, afterEach } from 'vitest'
+import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest'
 import http from 'node:http'
 import { createServer } from './server.js'
 import type { AgentCoreServer } from './server.js'
+import { ffmpegManager } from '../ffmpeg/manager.js'
+import { broadcaster } from '../ffmpeg/broadcaster.js'
+
+// Mock ffmpegManager so tests don't spawn real ffmpeg processes
+vi.mock('../ffmpeg/manager.js', () => {
+  const manager = {
+    start: vi.fn().mockResolvedValue(undefined),
+    stop: vi.fn().mockResolvedValue(undefined),
+    status: vi.fn().mockReturnValue('idle'),
+    getSource: vi.fn().mockReturnValue(null),
+  }
+  return { ffmpegManager: manager, FFmpegManager: vi.fn() }
+})
+
+// Mock broadcaster so tests don't depend on WebSocket internals
+vi.mock('../ffmpeg/broadcaster.js', () => {
+  const bc = {
+    addClient: vi.fn(),
+    removeClient: vi.fn(),
+    clientCount: 0,
+    write: vi.fn(),
+    pipe: vi.fn(),
+  }
+  return { broadcaster: bc, Broadcaster: vi.fn() }
+})
 
 let server: AgentCoreServer | undefined
 
@@ -33,19 +58,63 @@ function getPort(srv: AgentCoreServer): number {
   return addr.port
 }
 
+function httpPost(
+  url: string,
+  body: string,
+): Promise<{ statusCode: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const urlObj = new URL(url)
+    const options: http.RequestOptions = {
+      hostname: urlObj.hostname,
+      port: urlObj.port,
+      path: urlObj.pathname,
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+      },
+    }
+    const req = http.request(options, (res) => {
+      const chunks: Buffer[] = []
+      res.on('data', (chunk: Buffer) => chunks.push(chunk))
+      res.on('end', () => {
+        resolve({
+          statusCode: res.statusCode ?? 0,
+          body: Buffer.concat(chunks).toString('utf-8'),
+        })
+      })
+    })
+    req.on('error', reject)
+    req.write(body)
+    req.end()
+  })
+}
+
+function waitListening(srv: AgentCoreServer): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (srv.httpServer.listening) {
+      resolve()
+    } else {
+      srv.httpServer.once('listening', resolve)
+    }
+  })
+}
+
 describe('createServer', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    // Reset mocks to defaults
+    vi.mocked(ffmpegManager.status).mockReturnValue('idle')
+    vi.mocked(ffmpegManager.getSource).mockReturnValue(null)
+    vi.mocked(ffmpegManager.start).mockResolvedValue(undefined)
+    vi.mocked(ffmpegManager.stop).mockResolvedValue(undefined)
+    Object.defineProperty(broadcaster, 'clientCount', { get: () => 0, configurable: true })
+  })
+
   it('GET /api/status returns JSON with a status field', async () => {
     // Port 0 lets the OS pick a free port
     server = createServer(0)
-
-    // Wait for the server to start listening
-    await new Promise<void>((resolve) => {
-      if (server!.httpServer.listening) {
-        resolve()
-      } else {
-        server!.httpServer.once('listening', resolve)
-      }
-    })
+    await waitListening(server)
 
     const port = getPort(server)
     const { statusCode, body } = await httpGet(`http://127.0.0.1:${port}/api/status`)
@@ -58,10 +127,7 @@ describe('createServer', () => {
 
   it('GET /api/status connectedTVs defaults to 0', async () => {
     server = createServer(0)
-
-    await new Promise<void>((resolve) => {
-      server!.httpServer.once('listening', resolve)
-    })
+    await waitListening(server)
 
     const port = getPort(server)
     const { body } = await httpGet(`http://127.0.0.1:${port}/api/status`)
@@ -70,17 +136,227 @@ describe('createServer', () => {
     expect(parsed.connectedTVs).toBe(0)
   })
 
+  it('GET /api/status returns full ServerStatus shape', async () => {
+    vi.mocked(ffmpegManager.status).mockReturnValue('streaming')
+    vi.mocked(ffmpegManager.getSource).mockReturnValue({ type: 'iptv', url: 'udp://239.0.0.1:1234' })
+    Object.defineProperty(broadcaster, 'clientCount', { get: () => 3, configurable: true })
+
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpGet(`http://127.0.0.1:${port}/api/status`)
+
+    expect(statusCode).toBe(200)
+    const parsed = JSON.parse(body) as Record<string, unknown>
+    expect(parsed).toMatchObject({
+      status: 'streaming',
+      connectedTVs: 3,
+      source: { type: 'iptv', url: 'udp://239.0.0.1:1234' },
+    })
+  })
+
+  it('GET /api/status omits source when idle', async () => {
+    vi.mocked(ffmpegManager.getSource).mockReturnValue(null)
+
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { body } = await httpGet(`http://127.0.0.1:${port}/api/status`)
+
+    const parsed = JSON.parse(body) as Record<string, unknown>
+    expect(parsed).not.toHaveProperty('source')
+  })
+
   it('GET / returns 200 with HTML fallback when public/ does not exist', async () => {
     server = createServer(0)
-
-    await new Promise<void>((resolve) => {
-      server!.httpServer.once('listening', resolve)
-    })
+    await waitListening(server)
 
     const port = getPort(server)
     const { statusCode, body } = await httpGet(`http://127.0.0.1:${port}/`)
 
     expect(statusCode).toBe(200)
     expect(body).toContain('Web Receiver not built yet')
+  })
+
+  // --- POST /api/source ---
+
+  it('POST /api/source with valid IPTV source returns 200 { ok: true } and calls ffmpegManager.start', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpPost(
+      `http://127.0.0.1:${port}/api/source`,
+      JSON.stringify({ type: 'iptv', url: 'udp://239.0.0.1:1234' }),
+    )
+
+    expect(statusCode).toBe(200)
+    expect(JSON.parse(body)).toEqual({ ok: true })
+    expect(ffmpegManager.start).toHaveBeenCalledWith({ type: 'iptv', url: 'udp://239.0.0.1:1234' })
+  })
+
+  it('POST /api/source with valid YouTube source returns 200 { ok: true }', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpPost(
+      `http://127.0.0.1:${port}/api/source`,
+      JSON.stringify({ type: 'youtube', url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }),
+    )
+
+    expect(statusCode).toBe(200)
+    expect(JSON.parse(body)).toEqual({ ok: true })
+    expect(ffmpegManager.start).toHaveBeenCalledOnce()
+  })
+
+  it('POST /api/source with invalid JSON body returns 400', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpPost(
+      `http://127.0.0.1:${port}/api/source`,
+      'not-json',
+    )
+
+    expect(statusCode).toBe(400)
+    expect(JSON.parse(body)).toMatchObject({ error: 'Invalid JSON' })
+    expect(ffmpegManager.start).not.toHaveBeenCalled()
+  })
+
+  it('POST /api/source with invalid type returns 400', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpPost(
+      `http://127.0.0.1:${port}/api/source`,
+      JSON.stringify({ type: 'hls', url: 'http://example.com/stream.m3u8' }),
+    )
+
+    expect(statusCode).toBe(400)
+    const parsed = JSON.parse(body) as Record<string, unknown>
+    expect(parsed).toHaveProperty('error')
+    expect(ffmpegManager.start).not.toHaveBeenCalled()
+  })
+
+  it('POST /api/source with empty url returns 400', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode } = await httpPost(
+      `http://127.0.0.1:${port}/api/source`,
+      JSON.stringify({ type: 'iptv', url: '' }),
+    )
+
+    expect(statusCode).toBe(400)
+    expect(ffmpegManager.start).not.toHaveBeenCalled()
+  })
+
+  // --- POST /api/stop ---
+
+  it('POST /api/stop returns 200 { ok: true } and calls ffmpegManager.stop', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpPost(`http://127.0.0.1:${port}/api/stop`, '')
+
+    expect(statusCode).toBe(200)
+    expect(JSON.parse(body)).toEqual({ ok: true })
+    expect(ffmpegManager.stop).toHaveBeenCalledOnce()
+  })
+
+  // --- POST /api/signage ---
+
+  it('POST /api/signage with show_promo calls broadcastControl', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    // Connect a WS control client to capture the broadcast
+    const received: string[] = []
+    const { WebSocket: WS } = await import('ws')
+    const wsClient = new WS(`ws://127.0.0.1:${port}/control`)
+    await new Promise<void>((resolve) => wsClient.on('open', resolve))
+    wsClient.on('message', (data) => received.push(data.toString()))
+
+    const { statusCode, body } = await httpPost(
+      `http://127.0.0.1:${port}/api/signage`,
+      JSON.stringify({ action: 'show_promo', title: 'Happy Hour', description: 'Beer R$5' }),
+    )
+
+    // Give the message a tick to arrive
+    await new Promise<void>((resolve) => setTimeout(resolve, 50))
+
+    expect(statusCode).toBe(200)
+    expect(JSON.parse(body)).toEqual({ ok: true })
+    expect(received).toHaveLength(1)
+    expect(JSON.parse(received[0]!)).toMatchObject({
+      action: 'show_promo',
+      title: 'Happy Hour',
+      description: 'Beer R$5',
+    })
+
+    wsClient.close()
+  })
+
+  it('POST /api/signage with invalid action returns 400', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpPost(
+      `http://127.0.0.1:${port}/api/signage`,
+      JSON.stringify({ action: 'unknown' }),
+    )
+
+    expect(statusCode).toBe(400)
+    expect(JSON.parse(body)).toMatchObject({ error: expect.any(String) })
+  })
+
+  it('POST /api/signage with show_promo missing title returns 400', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode } = await httpPost(
+      `http://127.0.0.1:${port}/api/signage`,
+      JSON.stringify({ action: 'show_promo', description: 'No title here' }),
+    )
+
+    expect(statusCode).toBe(400)
+  })
+
+  it('POST /api/signage with clear returns 200', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpPost(
+      `http://127.0.0.1:${port}/api/signage`,
+      JSON.stringify({ action: 'clear' }),
+    )
+
+    expect(statusCode).toBe(200)
+    expect(JSON.parse(body)).toEqual({ ok: true })
+  })
+
+  it('POST /api/signage with ping returns 200', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpPost(
+      `http://127.0.0.1:${port}/api/signage`,
+      JSON.stringify({ action: 'ping' }),
+    )
+
+    expect(statusCode).toBe(200)
+    expect(JSON.parse(body)).toEqual({ ok: true })
   })
 })

@@ -2,8 +2,9 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import { WebSocketServer, WebSocket } from 'ws'
-import type { SignageEvent } from '../types/index.js'
+import type { SignageEvent, Source } from '../types/index.js'
 import { broadcaster } from '../ffmpeg/broadcaster.js'
+import { ffmpegManager } from '../ffmpeg/manager.js'
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -85,30 +86,69 @@ export function createServer(port: number): AgentCoreServer {
 
       // --- REST API routes ---
       if (url === '/api/status' && method === 'GET') {
+        const src = ffmpegManager.getSource()
+        const statusBody: import('../types/index.js').ServerStatus = {
+          status: ffmpegManager.status(),
+          connectedTVs: broadcaster.clientCount,
+          ...(src !== null ? { source: src } : {}),
+        }
         res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
-        res.end(
-          JSON.stringify({
-            status: 'idle',
-            connectedTVs: streamClients.size,
-          } satisfies import('../types/index.js').ServerStatus),
-        )
+        res.end(JSON.stringify(statusBody))
         return
       }
 
       if (url === '/api/source' && method === 'POST') {
         readBody(req)
-          .then(() => {
+          .then((raw) => {
+            let parsed: unknown
+            try {
+              parsed = JSON.parse(raw)
+            } catch {
+              res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'Invalid JSON' }))
+              return
+            }
+            if (
+              typeof parsed !== 'object' ||
+              parsed === null ||
+              !('type' in parsed) ||
+              !('url' in parsed)
+            ) {
+              res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'Missing required fields: type, url' }))
+              return
+            }
+            const { type, url: sourceUrl } = parsed as Record<string, unknown>
+            if (type !== 'iptv' && type !== 'youtube') {
+              res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'type must be iptv or youtube' }))
+              return
+            }
+            if (typeof sourceUrl !== 'string' || sourceUrl.trim() === '') {
+              res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'url must be a non-empty string' }))
+              return
+            }
+            const source: Source = { type, url: sourceUrl }
+            // Fire-and-forget — do not await
+            ffmpegManager.start(source).catch((err: Error) => {
+              console.error(`[server] ffmpegManager.start error: ${err.message}`)
+            })
             res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
             res.end(JSON.stringify({ ok: true }))
           })
           .catch(() => {
-            res.writeHead(500, CORS_HEADERS)
-            res.end()
+            res.writeHead(500, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'Internal server error' }))
           })
         return
       }
 
       if (url === '/api/stop' && method === 'POST') {
+        // Fire-and-forget — do not await
+        ffmpegManager.stop().catch((err: Error) => {
+          console.error(`[server] ffmpegManager.stop error: ${err.message}`)
+        })
         res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ ok: true }))
         return
@@ -116,13 +156,60 @@ export function createServer(port: number): AgentCoreServer {
 
       if (url === '/api/signage' && method === 'POST') {
         readBody(req)
-          .then(() => {
+          .then((raw) => {
+            let parsed: unknown
+            try {
+              parsed = JSON.parse(raw)
+            } catch {
+              res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'Invalid JSON' }))
+              return
+            }
+            if (typeof parsed !== 'object' || parsed === null || !('action' in parsed)) {
+              res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'Missing required field: action' }))
+              return
+            }
+            const body = parsed as Record<string, unknown>
+            const action = body['action']
+            if (action !== 'show_promo' && action !== 'clear' && action !== 'ping') {
+              res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'action must be show_promo, clear, or ping' }))
+              return
+            }
+            let event: SignageEvent
+            if (action === 'show_promo') {
+              const title = body['title']
+              const description = body['description']
+              if (typeof title !== 'string' || title.trim() === '') {
+                res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+                res.end(JSON.stringify({ error: 'title must be a non-empty string' }))
+                return
+              }
+              if (typeof description !== 'string' || description.trim() === '') {
+                res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+                res.end(JSON.stringify({ error: 'description must be a non-empty string' }))
+                return
+              }
+              const price = body['price']
+              event = {
+                action: 'show_promo',
+                title,
+                description,
+                ...(typeof price === 'string' ? { price } : {}),
+              }
+            } else if (action === 'clear') {
+              event = { action: 'clear' }
+            } else {
+              event = { action: 'ping' }
+            }
+            broadcastControl(event)
             res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
             res.end(JSON.stringify({ ok: true }))
           })
           .catch(() => {
-            res.writeHead(500, CORS_HEADERS)
-            res.end()
+            res.writeHead(500, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'Internal server error' }))
           })
         return
       }
