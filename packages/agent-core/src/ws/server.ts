@@ -1,0 +1,242 @@
+import http from 'node:http'
+import fs from 'node:fs'
+import path from 'node:path'
+import { WebSocketServer, WebSocket } from 'ws'
+import type { SignageEvent } from '../types/index.js'
+
+const CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+}
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html',
+  '.js': 'application/javascript',
+  '.mjs': 'application/javascript',
+  '.css': 'text/css',
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+}
+
+function serveStaticFile(
+  res: http.ServerResponse,
+  filePath: string,
+): void {
+  fs.readFile(filePath, (err, data) => {
+    if (err) {
+      res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain' })
+      res.end('Not Found')
+      return
+    }
+    const ext = path.extname(filePath).toLowerCase()
+    const contentType = MIME_TYPES[ext] ?? 'application/octet-stream'
+    res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': contentType })
+    res.end(data)
+  })
+}
+
+function readBody(req: http.IncomingMessage): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = []
+    req.on('data', (chunk: Buffer) => chunks.push(chunk))
+    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf-8')))
+    req.on('error', reject)
+  })
+}
+
+export interface AgentCoreServer {
+  httpServer: http.Server
+  streamClients: Set<WebSocket>
+  controlClients: Set<WebSocket>
+  broadcastControl(event: SignageEvent): void
+  close(): Promise<void>
+}
+
+export function createServer(port: number): AgentCoreServer {
+  const streamClients = new Set<WebSocket>()
+  const controlClients = new Set<WebSocket>()
+
+  // Resolve public dir relative to this file's location at runtime
+  // In dist/ the structure is: dist/ws/server.js → public/ is at dist/../public
+  // In src/ during dev: src/ws/server.ts → public/ is at packages/agent-core/public/
+  const publicDir = path.resolve(
+    path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+    '../../public',
+  )
+
+  const httpServer = http.createServer(
+    (req: http.IncomingMessage, res: http.ServerResponse) => {
+      const url = req.url ?? '/'
+      const method = req.method ?? 'GET'
+
+      // Handle CORS preflight
+      if (method === 'OPTIONS') {
+        res.writeHead(204, CORS_HEADERS)
+        res.end()
+        return
+      }
+
+      // --- REST API routes ---
+      if (url === '/api/status' && method === 'GET') {
+        res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+        res.end(
+          JSON.stringify({
+            status: 'idle',
+            connectedTVs: streamClients.size,
+          } satisfies import('../types/index.js').ServerStatus),
+        )
+        return
+      }
+
+      if (url === '/api/source' && method === 'POST') {
+        readBody(req)
+          .then(() => {
+            res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ ok: true }))
+          })
+          .catch(() => {
+            res.writeHead(500, CORS_HEADERS)
+            res.end()
+          })
+        return
+      }
+
+      if (url === '/api/stop' && method === 'POST') {
+        res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ ok: true }))
+        return
+      }
+
+      if (url === '/api/signage' && method === 'POST') {
+        readBody(req)
+          .then(() => {
+            res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ ok: true }))
+          })
+          .catch(() => {
+            res.writeHead(500, CORS_HEADERS)
+            res.end()
+          })
+        return
+      }
+
+      // --- Static file serving ---
+      if (method !== 'GET') {
+        res.writeHead(405, CORS_HEADERS)
+        res.end()
+        return
+      }
+
+      const publicExists = fs.existsSync(publicDir)
+
+      if (!publicExists) {
+        // Minimal fallback page
+        res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'text/html' })
+        res.end(
+          '<!DOCTYPE html><html><body><h1>Web Receiver not built yet</h1></body></html>',
+        )
+        return
+      }
+
+      // Resolve requested path under publicDir
+      const reqPath = url.split('?')[0] ?? '/'
+      let filePath = path.resolve(publicDir, reqPath === '/' ? 'index.html' : reqPath.slice(1))
+
+      // Prevent path traversal
+      if (!filePath.startsWith(path.resolve(publicDir))) {
+        res.writeHead(403, CORS_HEADERS)
+        res.end()
+        return
+      }
+
+      // If directory, serve index.html
+      if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
+        filePath = path.join(filePath, 'index.html')
+      }
+
+      // SPA fallback: if file not found, serve index.html
+      if (!fs.existsSync(filePath)) {
+        filePath = path.join(publicDir, 'index.html')
+      }
+
+      serveStaticFile(res, filePath)
+    },
+  )
+
+  // WebSocket server — noServer mode so we can route upgrades manually
+  const wss = new WebSocketServer({ noServer: true })
+
+  httpServer.on(
+    'upgrade',
+    (req: http.IncomingMessage, socket, head: Buffer) => {
+      const url = req.url ?? '/'
+
+      if (url === '/stream') {
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          streamClients.add(ws)
+          ws.on('close', () => streamClients.delete(ws))
+          ws.on('error', () => {
+            ws.terminate()
+            streamClients.delete(ws)
+          })
+        })
+        return
+      }
+
+      if (url === '/control') {
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          controlClients.add(ws)
+          ws.on('close', () => controlClients.delete(ws))
+          ws.on('error', () => {
+            ws.terminate()
+            controlClients.delete(ws)
+          })
+        })
+        return
+      }
+
+      // Unknown WS path — destroy socket
+      socket.destroy()
+    },
+  )
+
+  function broadcastControl(event: SignageEvent): void {
+    const payload = JSON.stringify(event)
+    for (const client of controlClients) {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(payload)
+      }
+    }
+  }
+
+  function close(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      // Close all WS clients
+      for (const client of streamClients) client.terminate()
+      for (const client of controlClients) client.terminate()
+      streamClients.clear()
+      controlClients.clear()
+
+      wss.close((err) => {
+        if (err) {
+          reject(err)
+          return
+        }
+        httpServer.close((err2) => {
+          if (err2) reject(err2)
+          else resolve()
+        })
+      })
+    })
+  }
+
+  httpServer.listen(port)
+
+  return { httpServer, streamClients, controlClients, broadcastControl, close }
+}
