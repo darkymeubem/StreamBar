@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest'
 import http from 'node:http'
+import fs from 'node:fs'
 import { createServer } from './server.js'
 import type { AgentCoreServer } from './server.js'
 import { ffmpegManager } from '../ffmpeg/manager.js'
@@ -170,6 +171,8 @@ describe('createServer', () => {
   })
 
   it('GET / returns 200 with HTML fallback when public/ does not exist', async () => {
+    const existsSpy = vi.spyOn(fs, 'existsSync').mockReturnValue(false)
+
     server = createServer(0)
     await waitListening(server)
 
@@ -178,6 +181,8 @@ describe('createServer', () => {
 
     expect(statusCode).toBe(200)
     expect(body).toContain('Web Receiver not built yet')
+
+    existsSpy.mockRestore()
   })
 
   // --- POST /api/source ---
