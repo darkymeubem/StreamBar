@@ -39,7 +39,7 @@ export function createMsePlayer(
   function connect(): void {
     player.attachMediaElement(videoEl)
     player.load()
-    player.play()
+    void player.play()
   }
 
   function destroy(): void {

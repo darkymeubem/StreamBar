@@ -6,6 +6,7 @@
   let player: ReturnType<typeof createMsePlayer>
 
   onMount(() => {
+    if (!videoEl) return
     const host = window.location.hostname
     const wsUrl = `ws://${host}:8080/stream`
     player = createMsePlayer(videoEl, wsUrl)
