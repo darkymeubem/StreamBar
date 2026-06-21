@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { WebSocketServer, WebSocket } from 'ws'
 import type { SignageEvent } from '../types/index.js'
+import { broadcaster } from '../ffmpeg/broadcaster.js'
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -179,6 +180,9 @@ export function createServer(port: number): AgentCoreServer {
 
       if (url === '/stream') {
         wss.handleUpgrade(req, socket, head, (ws) => {
+          // Broadcaster owns the client set and handles close/error cleanup
+          broadcaster.addClient(ws)
+          // Keep streamClients in sync for /api/status connectedTVs count
           streamClients.add(ws)
           ws.on('close', () => streamClients.delete(ws))
           ws.on('error', () => {
