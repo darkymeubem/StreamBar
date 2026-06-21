@@ -138,99 +138,42 @@ function createFollowReader(file: string, isDownloading: () => boolean): Readabl
 }
 
 async function resolveYouTube(source: Source): Promise<FfmpegSpawnConfig> {
-  const tmpFile = path.join(os.tmpdir(), `streambar-yt-${Date.now()}.ts`)
-
-  // yt-dlp spawned at full speed to temp file. FFmpeg will read it via follow-reader.
-  const ytdlp = spawn(
-    'yt-dlp',
-    [
-      '--no-part',
-      '-f', 'best[ext=ts]/best',
-      '-o', tmpFile,
+  // Resolve direct CDN URL via yt-dlp (fast — just an API call, no download)
+  const directUrl = await new Promise<string>((resolve, reject) => {
+    const ytdlp = spawn('yt-dlp', [
+      '-f', 'best[ext=mp4][vcodec^=avc1]/18/best[ext=mp4]/best',
+      '--get-url',
       source.url,
-    ],
-    { cwd: os.tmpdir() },
-  )
+    ])
 
-  let ytdlpRunning = true
-
-  ytdlp.on('close', (code) => {
-    ytdlpRunning = false
-    if (code !== 0 && code !== null) {
-      console.error(
-        `[FFmpegSources] yt-dlp exited with code=${code} — check URL validity or run yt-dlp -U`,
-      )
-    }
-  })
-
-  ytdlp.on('error', (err) => {
-    ytdlpRunning = false
-    console.error(`[FFmpegSources] yt-dlp spawn error: ${err.message}`)
-  })
-
-  // Wait for head-start: enough bytes are downloaded before we hand the reader to FFmpeg
-  await new Promise<void>((resolve, reject) => {
-    const startedAt = Date.now()
-
-    const poll = (): void => {
-      let size = 0
-      try {
-        size = fs.statSync(tmpFile).size
-      } catch {
-        size = 0
+    let stdout = ''
+    ytdlp.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString() })
+    ytdlp.stderr.on('data', () => { /* suppress warnings */ })
+    ytdlp.on('close', (code) => {
+      // --get-url may return multiple lines (video + audio); take the first
+      const url = stdout.trim().split('\n')[0]?.trim() ?? ''
+      if (url.startsWith('http')) {
+        resolve(url)
+      } else {
+        reject(new Error(`yt-dlp exited with code=${code} — check URL validity or run yt-dlp -U`))
       }
-
-      const downloadDone = !ytdlpRunning
-
-      if (size >= HEAD_START_BYTES || (downloadDone && size > 0)) {
-        resolve()
-        return
-      }
-
-      if (downloadDone && size === 0) {
-        reject(new Error('yt-dlp download produced no data'))
-        return
-      }
-
-      if (Date.now() - startedAt > HEAD_START_TIMEOUT_MS) {
-        reject(new Error(`yt-dlp head-start timeout after ${HEAD_START_TIMEOUT_MS}ms`))
-        return
-      }
-
-      setTimeout(poll, HEAD_START_POLL_MS)
-    }
-
-    poll()
-  })
-
-  const stdinStream = createFollowReader(tmpFile, () => ytdlpRunning)
-
-  const cleanup = async (): Promise<void> => {
-    if (ytdlpRunning) {
-      ytdlp.kill('SIGTERM')
-    }
-    await new Promise<void>((resolve) => {
-      fs.unlink(tmpFile, () => resolve())
     })
-  }
+    ytdlp.on('error', reject)
+  })
 
+  // FFmpeg downloads and remuxes directly from the CDN URL — no temp file
   return {
     args: [
       '-re',
-      '-i', 'pipe:0',
-      '-c:v', 'libx264',
-      '-preset', 'ultrafast',
-      '-tune', 'zerolatency',
-      '-profile:v', 'baseline',
-      '-level', '3.1',
+      '-i', directUrl,
+      '-c:v', 'copy',
       '-c:a', 'aac',
       '-ar', '44100',
       '-b:a', '128k',
       '-f', 'mpegts',
+      '-pat_period', '0.1',
       'pipe:1',
     ],
-    stdinStream,
-    cleanup,
   }
 }
 

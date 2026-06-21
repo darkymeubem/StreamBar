@@ -22,6 +22,9 @@ export function createMsePlayer(
     }
   }
 
+  // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
+  const Events = mpegts.Events as Record<string, string>
+
   const player: MpegtsPlayer = mpegts.createPlayer(
     {
       type: 'mpegts',
@@ -29,12 +32,26 @@ export function createMsePlayer(
       isLive: true,
     },
     {
-      enableWorker: true,
-      liveBufferLatencyChasing: true,
-      liveBufferLatencyMaxLatency: 1.5,
-      liveBufferLatencyMinRemain: 0.5,
+      enableWorker: false,
+      liveBufferLatencyChasing: false,
+      autoCleanupSourceBuffer: true,
+      autoCleanupMinBackwardDuration: 10,
+      autoCleanupMaxBackwardDuration: 20,
     }
   )
+
+  // @ts-expect-error — mpegts event API
+  player.on(Events['ERROR'], (type: unknown, detail: unknown) => {
+    console.error('[mse-player] ERROR', type, detail)
+  })
+  // @ts-expect-error — mpegts event API
+  player.on(Events['MEDIA_INFO'], (info: unknown) => {
+    console.log('[mse-player] MEDIA_INFO', info)
+  })
+  // @ts-expect-error — mpegts event API
+  player.on(Events['METADATA_ARRIVED'], (meta: unknown) => {
+    console.log('[mse-player] METADATA_ARRIVED', meta)
+  })
 
   function connect(): void {
     player.attachMediaElement(videoEl)
