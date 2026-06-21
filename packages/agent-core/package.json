@@ -1,0 +1,22 @@
+{
+  "name": "@streambar/agent-core",
+  "version": "0.1.0",
+  "description": "StreamBar v2 — Node.js sidecar: FFmpeg manager, WebSocket server, HTTP static",
+  "type": "module",
+  "main": "dist/index.js",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.4",
+    "vitest": "^2.0.5",
+    "tsx": "^4.16.2",
+    "@types/ws": "^8.5.12",
+    "@types/node": "^20.14.12"
+  }
+}

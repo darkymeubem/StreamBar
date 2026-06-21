@@ -1,8 +1,11 @@
 {
+  "name": "streambar",
+  "version": "2.0.0",
+  "private": true,
   "scripts": {
-    "dev": "concurrently -n backend,frontend -c magenta,cyan \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
-    "build": "npm run build --prefix client",
-    "install:all": "npm install --prefix server && npm install --prefix client"
+    "dev": "concurrently -n agent-core,web-receiver -c magenta,cyan \"pnpm --filter @streambar/agent-core dev\" \"pnpm --filter @streambar/web-receiver dev\"",
+    "build": "pnpm --filter @streambar/web-receiver build && pnpm --filter @streambar/agent-core build",
+    "test": "pnpm --filter @streambar/agent-core test"
   },
   "devDependencies": {
     "concurrently": "^10.0.3"

@@ -1,5 +1,6 @@
 node_modules/
 dist/
+*.exe
 .env
 .env.local
 *.env
@@ -18,3 +19,4 @@ server/--Frag*
 
 # Estado persistido das TVs (gerado em runtime)
 server/data/
+.superpowers/sdd/

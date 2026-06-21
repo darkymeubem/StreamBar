@@ -1,0 +1,13 @@
+{
+  "name": "@streambar/tauri-agent",
+  "version": "0.1.0",
+  "description": "StreamBar v2 — Tauri v2 desktop shell: wraps agent-core sidecar, system tray",
+  "private": true,
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}
