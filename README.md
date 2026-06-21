@@ -1,100 +1,95 @@
-# StreamBar
+# StreamBar v2
 
-Sistema de transmissão simultânea de vídeo para múltiplas TVs em bares e restaurantes, via rede local (AV over IP).
+Sistema de transmissão de vídeo para TVs de bares via WebSocket + MSE.
 
-## O que é
-
-StreamBar permite que o operador de um bar ou restaurante transmita qualquer conteúdo do YouTube ou stream IPTV para todas as TVs do estabelecimento de forma simultânea, tudo controlado por um dashboard web acessível de qualquer dispositivo na rede.
-
-## Como funciona
+## Arquitetura
 
 ```
-YouTube / IPTV
-      │
-      ▼
-  yt-dlp + FFmpeg          → transcodifica para MPEG-TS
-      │
-      ▼ TCP / UDP Multicast
-      │
-  TV Box (mpv)             → reproduz o stream em cada TV
-      │
-      ▼ MQTT (paho)
-      │
-  Backend (Node.js)        → recebe telemetria de cada TV Box
-      │
-      ▼ Socket.io
-      │
-  Dashboard (React)        → exibe status em tempo real
+PC do Caixa (Windows) → Agente Local (Node.js) → WebSocket → TV Browser (Svelte + MSE)
 ```
 
-## Stack
+## Pré-requisitos
 
-| Camada | Tecnologia |
-|---|---|
-| Backend | Node.js 20 + TypeScript + Express + Socket.io |
-| Frontend | React 18 + Vite + Tailwind CSS |
-| Pipeline de vídeo | FFmpeg + yt-dlp |
-| Player nas TVs | mpv |
-| TV Agent | Python 3.11 + paho-mqtt |
-| Mensageria | Mosquitto (MQTT) |
-| Banco de dados | Supabase (PostgreSQL) |
-| Deploy | systemd (Linux) |
+- Node.js 20+
+- pnpm 9+
+- FFmpeg (no PATH)
+- yt-dlp (no PATH, para YouTube)
 
-## Funcionalidades
-
-- **Transmissão simultânea** — um stream para todas as TVs ao mesmo tempo via TCP (testes) ou UDP Multicast (produção)
-- **Dashboard web** — painel de controle responsivo com 4 abas: Início, Transmissão, Monitores e Análise
-- **Monitoramento em tempo real** — status de cada TV (online/offline, streaming, CPU, temperatura) via MQTT + Socket.io
-- **Watchdog automático** — detecta TVs que perderam conexão após 15s sem heartbeat
-- **Histórico de métricas** — CPU e temperatura de cada TV Box persistidos no Supabase
-- **Log de eventos** — registro de quando cada TV ligou/desligou e quando o stream foi iniciado/parado
-
-## Estrutura do repositório
-
-```
-/
-├── server/          # Backend Node.js + TypeScript
-├── client/          # Frontend React + Vite
-├── tv-agent/        # Agente Python nas TV Boxes
-└── infra/
-    ├── systemd/     # Serviços Linux
-    └── mosquitto/   # Configuração do broker MQTT
-```
-
-## Rodando localmente
-
-**Pré-requisitos:** Node.js 20, Python 3.11, FFmpeg, yt-dlp, Mosquitto, mpv
+## Desenvolvimento (Lab Test)
 
 ```bash
-# Backend
-cd server
-cp .env.example .env   # preencher SUPABASE_URL e SUPABASE_KEY
-npm install
-npm run dev            # http://localhost:3000
+# 1. Instalar dependências
+pnpm install
 
-# Frontend
-cd client
-npm install
-npm run dev            # http://localhost:5173
+# 2. Build do web-receiver (serve os arquivos estáticos para as TVs)
+pnpm --filter @streambar/web-receiver build
 
-# TV Agent (em cada TV Box)
-cd tv-agent
-python agent.py
+# 3. Iniciar o agent-core
+pnpm --filter @streambar/agent-core dev
+# → Servidor em http://localhost:8080
+# → TVs abrem http://<ip-do-pc>:8080 no browser
+
+# Ou iniciar tudo junto (agent-core + Vite HMR):
+pnpm dev
 ```
 
-**Assistir o stream localmente (teste):**
+> **Nota de dev:** ao usar `pnpm dev`, o web-receiver é servido pelo Vite em `:5173` com
+> HMR. As TVs devem apontar para `:5173` durante o desenvolvimento. Para testes em TV
+> real, faça o build primeiro (`pnpm --filter @streambar/web-receiver build`) e depois
+> aponte para `:8080`.
+
+## Testar o pipeline
 
 ```bash
-mpv tcp://127.0.0.1:1234 --demuxer-max-bytes=500K
+# Iniciar stream IPTV
+curl -X POST http://localhost:8080/api/source \
+  -H "Content-Type: application/json" \
+  -d '{"type":"iptv","url":"http://example.com/stream.m3u8"}'
+
+# Verificar status
+curl http://localhost:8080/api/status
+
+# Exibir promoção nas TVs
+curl -X POST http://localhost:8080/api/signage \
+  -H "Content-Type: application/json" \
+  -d '{"action":"show_promo","title":"Cerveja","description":"Gelada e barata","price":"R$ 8"}'
+
+# Limpar promoção
+curl -X POST http://localhost:8080/api/signage \
+  -H "Content-Type: application/json" \
+  -d '{"action":"clear"}'
+
+# Parar stream
+curl -X POST http://localhost:8080/api/stop
 ```
 
-## Variáveis de ambiente
+## Build completo
 
-| Variável | Padrão | Descrição |
-|---|---|---|
-| `PORT` | `3000` | Porta do backend |
-| `SUPABASE_URL` | — | URL do projeto Supabase |
-| `SUPABASE_KEY` | — | Chave de serviço Supabase |
-| `MQTT_BROKER` | `mqtt://localhost:1883` | URL do broker MQTT |
-| `STREAM_OUTPUT` | `tcp://0.0.0.0:1234?listen` | Destino do stream FFmpeg |
-| `TV_OFFLINE_TIMEOUT_MS` | `15000` | Timeout watchdog por TV |
+```bash
+# Gera packages/agent-core/public/ e packages/agent-core/dist/
+pnpm build
+```
+
+## Estrutura
+
+```
+packages/
+├── agent-core/     # Node.js sidecar — FFmpeg, WebSocket, REST API
+├── web-receiver/   # Svelte 5 — player MSE + overlay de signage
+└── tauri-agent/    # Tauri v2 shell — wrapper desktop Windows (requer Rust)
+```
+
+## Tauri (Fase 2)
+
+O Tauri shell requer Rust. Instalar via https://rustup.rs/ e depois:
+
+```bash
+cd packages/tauri-agent
+pnpm tauri dev
+```
+
+---
+
+> **v1 (legado):** A arquitetura anterior (MQTT + mpv + UDP Multicast + React dashboard)
+> está em `server/`, `client/` e `tv-agent/`. Consulte `SETUP.md` para instruções de
+> setup do ambiente v1.

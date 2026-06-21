@@ -7,7 +7,8 @@ export default defineConfig({
     port: 5173,
   },
   build: {
-    outDir: 'dist',
+    outDir: '../agent-core/public',
+    emptyOutDir: true,
     target: 'es2022',
   },
 });

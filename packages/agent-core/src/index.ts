@@ -15,3 +15,9 @@ await new Promise<void>((resolve) => {
 })
 
 console.log(`agent-core listening on :${port}`)
+
+if (process.env.NODE_ENV === 'development') {
+  console.log(
+    '[dev] web-receiver HMR disponível em http://localhost:5173 — TVs podem apontar para lá durante o desenvolvimento',
+  )
+}
