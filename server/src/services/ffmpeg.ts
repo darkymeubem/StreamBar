@@ -183,13 +183,15 @@ class FFmpegService {
     poll();
   }
 
-  // FFmpeg lê o ARQUIVO LOCAL com -re. Como o download é muito mais rápido que 1x, o arquivo
-  // fica completo bem antes do playhead alcançá-lo. -re paceia a 1x sem estrangular nada —
-  // essencial p/ multicast (late-join no ponto ao vivo).
+  // FFmpeg lê de pipe:0 com -re, alimentado por um follow-reader (tail -f nativo, ver
+  // startFollowReader). Ler de pipe — e não de "-i arquivo" — é o que elimina o premature-EOF:
+  // um arquivo comum encerra no primeiro EOF (= "o download ainda não chegou aqui"), cortando
+  // vídeos longos quando o yt-dlp engasga. O pipe só vê EOF quando o download conclui de verdade.
+  // -re paceia a 1x sem estrangular nada — essencial p/ multicast (late-join no ponto ao vivo).
   private startFFmpegFromFile(file: string, url: string): void {
     if (this.currentUrl !== url) return;
 
-    const ffmpeg = spawn("ffmpeg", ["-re", "-i", file, ...ENCODE_ARGS, STREAM_OUTPUT]);
+    const ffmpeg = spawn("ffmpeg", ["-re", "-i", "pipe:0", ...ENCODE_ARGS, STREAM_OUTPUT]);
     const thisFFmpeg = ffmpeg; // referência local para detectar handler stale
 
     ffmpeg.on("close", (code: number | null, signal: NodeJS.Signals | null) => {
@@ -225,7 +227,73 @@ class FFmpegService {
     });
 
     this.ffmpegProcess = ffmpeg;
-    console.log(`[${timestamp()}] [FFmpegService] head-start ok — transmitindo YouTube`);
+    this.startFollowReader(file, url, ffmpeg);
+    console.log(`[${timestamp()}] [FFmpegService] head-start ok — transmitindo YouTube (follow-reader)`);
+  }
+
+  // "tail -f" nativo: lê o arquivo enquanto o yt-dlp ainda escreve nele e despeja no stdin do
+  // ffmpeg. Ao alcançar o fim do que já foi baixado (read = 0 bytes), decide pelo estado do
+  // download: se o yt-dlp ainda vive, agenda nova leitura (ESPERA — não trunca); se concluiu,
+  // fecha o stdin (EOF real → ffmpeg encerra no fim do vídeo). Sem dependência do binário `tail`
+  // (roda no Windows do dev e no Linux de produção). Backpressure via write/drain casa com o -re.
+  private startFollowReader(file: string, url: string, ffmpeg: ChildProcess): void {
+    const stdin = ffmpeg.stdin;
+    if (!stdin) return;
+
+    stdin.on("error", (err: Error) => {
+      // EPIPE = ffmpeg fechou a entrada (morreu/encerrou); esperado, não loga.
+      if ((err as NodeJS.ErrnoException).code !== "EPIPE") {
+        console.error(`[${timestamp()}] [FFmpegService] [ERRO] -> ffmpeg stdin: ${err.message}`);
+      }
+    });
+
+    const BUF_SIZE = 256 * 1024;
+    const buf = Buffer.allocUnsafe(BUF_SIZE);
+
+    fs.open(file, "r", (openErr, fd) => {
+      if (openErr) {
+        console.error(`[${timestamp()}] [FFmpegService] follow-reader: open falhou: ${openErr.message}`);
+        ffmpeg.kill("SIGTERM");
+        return;
+      }
+
+      let position = 0;
+      const done = (): void => { fs.close(fd, () => { /* noop */ }); };
+
+      const readNext = (): void => {
+        // stream trocado/parado ou ffmpeg substituído/morto → encerra o reader (o pipe já é
+        // tratado pelos handlers de stop/close); só libera o fd.
+        if (this.currentUrl !== url || this.ffmpegProcess !== ffmpeg) { done(); return; }
+
+        fs.read(fd, buf, 0, BUF_SIZE, position, (readErr, bytesRead) => {
+          if (readErr) {
+            console.error(`[${timestamp()}] [FFmpegService] follow-reader: read falhou: ${readErr.message}`);
+            done();
+            return;
+          }
+
+          if (bytesRead > 0) {
+            position += bytesRead;
+            // Buffer.from copia: o buf é reutilizado na próxima leitura antes do flush do stream.
+            const ok = stdin.write(Buffer.from(buf.subarray(0, bytesRead)));
+            if (ok) setImmediate(readNext);
+            else    stdin.once("drain", readNext); // backpressure (-re segura o consumo)
+            return;
+          }
+
+          // bytesRead === 0 → fim do que já foi baixado
+          if (this.ytdlpProcess === null) {
+            stdin.end(); // download concluído → EOF real para o ffmpeg
+            done();
+            return;
+          }
+          // download ainda em curso → ESPERA mais bytes (anti premature-EOF)
+          setTimeout(readNext, HEAD_START_POLL_MS);
+        });
+      };
+
+      readNext();
+    });
   }
 
   startIPTV(url: string): void {

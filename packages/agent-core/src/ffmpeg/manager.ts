@@ -13,7 +13,7 @@ class FFmpegManager extends EventEmitter {
   private _status: FfmpegStatus = 'idle'
   private restartCount = 0
   private readonly MAX_RESTARTS = 3
-  private readonly RESTART_BACKOFF_MS = 3_000
+  private RESTART_BACKOFF_MS = 3_000
 
   // The source that is currently playing (used by watchdog to restart with same args)
   private currentSource: Source | null = null
@@ -70,7 +70,6 @@ class FFmpegManager extends EventEmitter {
       proc.kill('SIGTERM')
     })
 
-    this.proc = null
     this.currentSource = null
     this._setStatus('idle')
   }

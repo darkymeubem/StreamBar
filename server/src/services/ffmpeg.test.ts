@@ -10,6 +10,10 @@ vi.mock('fs', () => ({
   default: {
     statSync: vi.fn(),
     unlink: vi.fn((_p: string, cb?: () => void) => cb && cb()),
+    open: vi.fn((_p: string, _flags: string, cb: (err: null, fd: number) => void) => cb(null, 42)),
+    // por padrão sinaliza EOF (0 bytes) — testes que exercitam o follow-reader controlam o estado
+    read: vi.fn((_fd: number, _b: Buffer, _o: number, _l: number, _pos: number, cb: (err: null, n: number) => void) => cb(null, 0)),
+    close: vi.fn((_fd: number, cb?: () => void) => cb && cb()),
   },
 }));
 
@@ -24,7 +28,7 @@ const HEAD_START_POLL_MS = 250;
 function makeProc(autoKill = true) {
   const proc = new EventEmitter() as any;
   proc.stdout = new EventEmitter();
-  proc.stdin  = { on: vi.fn(), pipe: vi.fn() };
+  proc.stdin  = { on: vi.fn(), once: vi.fn(), write: vi.fn(() => true), end: vi.fn(), pipe: vi.fn() };
   proc.kill   = vi.fn((sig: string) => {
     if (autoKill) setTimeout(() => proc.emit('close', null, sig), 0);
   });
@@ -170,11 +174,44 @@ describe('FFmpegService — watchdog', () => {
     await Promise.resolve();
 
     expect(spawn).toHaveBeenCalledTimes(2);
-    const ytArgs = vi.mocked(spawn).mock.calls[0][1] as string[];
     const [ffBin, ffArgs] = vi.mocked(spawn).mock.calls[1] as [string, string[]];
-    const tmpFile = ytArgs[ytArgs.indexOf('-o') + 1];
     expect(ffBin).toBe('ffmpeg');
     expect(ffArgs).toContain('-re');
-    expect(ffArgs[ffArgs.indexOf('-i') + 1]).toBe(tmpFile); // lê o arquivo que o yt-dlp baixou
+    // lê de um pipe (follow-reader), não direto do arquivo — evita premature-EOF
+    expect(ffArgs[ffArgs.indexOf('-i') + 1]).toBe('pipe:0');
+  });
+
+  it('YouTube: follow-reader NÃO encerra o ffmpeg no EOF enquanto o yt-dlp baixa; encerra só quando o download conclui', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new Error('no-net'))));
+    vi.mocked(spawn).mockImplementation(() => makeProc(false));
+
+    // read sempre retorna 0 (EOF do que já foi baixado) — focamos no gate, não no fluxo de bytes
+    vi.mocked(fs.read).mockImplementation(
+      ((_fd: number, _b: Buffer, _o: number, _l: number, _pos: number, cb: (e: null, n: number) => void) =>
+        cb(null, 0)) as any
+    );
+
+    // head-start já atingido: ffmpeg sobe e o follow-reader começa a ler
+    vi.mocked(fs.statSync).mockReturnValue({ size: 16 * 1024 * 1024 } as any);
+    ffmpegService.startYouTube('https://youtu.be/abc');
+    vi.advanceTimersByTime(HEAD_START_POLL_MS);
+    await Promise.resolve();
+
+    expect(spawn).toHaveBeenCalledTimes(2);
+    const ytdlp  = vi.mocked(spawn).mock.results[0].value as any;
+    const ffmpeg = vi.mocked(spawn).mock.results[1].value as any;
+
+    // yt-dlp ainda baixando → reader bate no EOF mas NÃO fecha o pipe (não trunca)
+    expect(ffmpeg.stdin.end).not.toHaveBeenCalled();
+    expect(fs.close).not.toHaveBeenCalled();
+
+    // download terminou (code 0) → no próximo poll do reader, EOF vira EOF real
+    ytdlp.emit('close', 0);
+    await Promise.resolve();
+    vi.advanceTimersByTime(HEAD_START_POLL_MS);
+    await Promise.resolve();
+
+    expect(ffmpeg.stdin.end).toHaveBeenCalledTimes(1); // agora sim, EOF real
+    expect(fs.close).toHaveBeenCalled();
   });
 });
