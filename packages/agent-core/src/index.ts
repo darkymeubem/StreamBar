@@ -21,3 +21,11 @@ if (process.env.NODE_ENV === 'development') {
     '[dev] web-receiver HMR disponível em http://localhost:5173 — TVs podem apontar para lá durante o desenvolvimento',
   )
 }
+
+const shutdown = async (): Promise<void> => {
+  await ffmpegManager.stop()
+  await server.close()
+  process.exit(0)
+}
+process.on('SIGINT', () => void shutdown())
+process.on('SIGTERM', () => void shutdown())

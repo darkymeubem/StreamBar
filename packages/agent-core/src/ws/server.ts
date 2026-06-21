@@ -1,6 +1,7 @@
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { WebSocketServer, WebSocket } from 'ws'
 import type { SignageEvent, Source } from '../types/index.js'
 import { broadcaster } from '../ffmpeg/broadcaster.js'
@@ -67,8 +68,9 @@ export function createServer(port: number): AgentCoreServer {
   // Resolve public dir relative to this file's location at runtime
   // In dist/ the structure is: dist/ws/server.js → public/ is at dist/../public
   // In src/ during dev: src/ws/server.ts → public/ is at packages/agent-core/public/
+  const __filename = fileURLToPath(import.meta.url)
   const publicDir = path.resolve(
-    path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')),
+    path.dirname(__filename),
     '../../public',
   )
 

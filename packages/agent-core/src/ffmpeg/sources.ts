@@ -30,7 +30,6 @@ function resolveIPTV(source: Source): FfmpegSpawnConfig {
       '-reconnect', '1',
       '-reconnect_streamed', '1',
       '-reconnect_delay_max', '5',
-      '-re',
       '-i', source.url,
       '-c:v', 'libx264',
       '-preset', 'ultrafast',

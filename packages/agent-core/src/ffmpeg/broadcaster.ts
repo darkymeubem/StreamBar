@@ -31,9 +31,14 @@ export class Broadcaster {
   }
 
   private broadcast(chunk: Buffer): void {
+    const MAX_BUFFERED = 5 * 1024 * 1024 // 5 MB — terminate stalled clients
     for (const client of this.clients) {
       if (client.readyState === WebSocket.OPEN) {
-        client.send(chunk)
+        if (client.bufferedAmount > MAX_BUFFERED) {
+          client.terminate() // drop stalled / slow client
+        } else {
+          client.send(chunk)
+        }
       }
     }
   }
