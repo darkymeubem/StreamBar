@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>StreamBar — Painel do Gerente</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@400;600;700;800;900&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  body { margin: 0; background: #0a0a0a; color: #fff; font-family: 'Barlow', sans-serif; }
+  @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: 0.15; } }
+  @keyframes ring { 0% { box-shadow: 0 0 0 0 rgba(0,230,118,0.6); } 100% { box-shadow: 0 0 0 8px rgba(0,230,118,0); } }
+  button { font-family: 'Barlow Condensed', sans-serif; }
+  input { font-family: 'Barlow Condensed', sans-serif; }
+  ::-webkit-scrollbar { width: 8px; }
+  ::-webkit-scrollbar-track { background: #0a0a0a; }
+  ::-webkit-scrollbar-thumb { background: #252525; border-radius: 4px; }
+  .label { font-size: 10px; font-weight: 700; color: #3a3a3a; letter-spacing: 2px; text-transform: uppercase; margin-bottom: 10px; }
+  .preset {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    padding: 13px 12px; border-radius: 12px; cursor: pointer; outline: none;
+    background: #1c1c1c; border: 2px solid #262626; color: #fff;
+    font-size: 16px; font-weight: 700; text-align: left; transition: border-color .15s, background .15s;
+  }
+  .preset:hover { border-color: #3a3a3a; }
+  .preset:active { transform: scale(0.98); }
+  .toast {
+    position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%) translateY(120%);
+    background: #161616; border: 1px solid #2a2a2a; border-radius: 10px; padding: 11px 18px;
+    font-family: 'Barlow Condensed', sans-serif; font-size: 14px; font-weight: 700; letter-spacing: 0.5px;
+    z-index: 999; transition: transform .3s cubic-bezier(0.22,1,0.36,1); white-space: nowrap;
+  }
+  .toast.show { transform: translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+
+<!-- App header -->
+<div style="background:#0d0d0d; padding:14px 20px; border-bottom:1px solid #1e1e1e; display:flex; align-items:center; justify-content:space-between; gap:8px; position:sticky; top:0; z-index:50;">
+  <div style="display:flex; align-items:center; gap:10px;">
+    <div style="width:36px; height:36px; background:#f5c518; border-radius:10px; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="#0a0a0a"><path d="M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2H6v2h12v-2h-2v-2h5c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z"/></svg>
+    </div>
+    <div>
+      <div style="font-family:'Barlow Condensed',sans-serif; font-size:20px; font-weight:900; color:#fff; letter-spacing:2px; text-transform:uppercase; line-height:1;">Stream Bar</div>
+      <div style="font-size:10px; color:#444; font-weight:600; letter-spacing:0.5px; text-transform:uppercase; line-height:1.5;">Painel do Gerente</div>
+    </div>
+  </div>
+  <div style="display:flex; align-items:center; gap:5px; background:#0a1c0e; border:1px solid #163020; border-radius:20px; padding:5px 10px;">
+    <div id="tvsDot" style="width:7px; height:7px; border-radius:50%; background:#00e676; animation:ring 1.8s ease infinite;"></div>
+    <span id="tvsLabel" style="font-family:'Barlow Condensed',sans-serif; font-size:12px; font-weight:700; color:#00e676; white-space:nowrap; letter-spacing:0.3px;">— TVs</span>
+  </div>
+</div>
+
+<!-- ── NOW PLAYING ── -->
+<div style="padding:16px 16px 0 16px;">
+  <div class="label">Tocando Agora</div>
+  <div style="background:#161616; border:1px solid #252525; border-radius:16px; padding:16px; position:relative; overflow:hidden;">
+    <div id="nowAccent" style="position:absolute; left:0; top:0; bottom:0; width:4px; background:linear-gradient(to bottom, #ff2020, #ff7a35); border-radius:4px 0 0 4px;"></div>
+    <div style="padding-left:10px;">
+      <div style="display:flex; align-items:center; gap:8px; margin-bottom:9px;">
+        <div id="liveBadge" style="background:#cc0a0a; display:flex; align-items:center; gap:5px; padding:3px 9px; border-radius:5px;">
+          <div style="width:5px; height:5px; border-radius:50%; background:#fff; animation:blink 0.85s ease infinite;"></div>
+          <span id="statusText" style="font-family:'Barlow Condensed',sans-serif; font-size:11px; font-weight:800; letter-spacing:1.5px; color:#fff;">AO VIVO</span>
+        </div>
+        <span id="sourceBadge" style="font-family:'Barlow Condensed',sans-serif; font-size:11px; font-weight:700; color:#444; letter-spacing:1px;"></span>
+      </div>
+      <div id="sourceLabel" style="font-family:'Barlow Condensed',sans-serif; font-size:20px; font-weight:800; color:#fff; line-height:1.15; margin-bottom:6px; letter-spacing:0.3px; word-break:break-all;">Nenhuma transmissão</div>
+      <div id="sourceSub" style="font-size:12px; color:#444; font-weight:500; display:flex; align-items:center; gap:5px;">
+        <span>📡</span><span>Inativo</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── FONTE ── -->
+<div style="padding:16px 16px 0 16px;">
+  <div class="label">Fonte de Vídeo</div>
+  <div style="background:#161616; border:2px solid #262626; border-radius:14px; padding:14px; display:flex; flex-direction:column; gap:10px;">
+    <input id="srcUrl" type="text" placeholder="Cole a URL do YouTube ou IPTV..."
+      style="width:100%; background:#0d0d0d; border:1.5px solid #2a2a2a; border-radius:9px; padding:11px 12px; color:#fff; font-size:15px; font-weight:600; outline:none;" />
+    <div style="display:flex; gap:8px;">
+      <button id="btnYoutube" style="flex:1; background:#1c1c1c; border:2px solid #262626; border-radius:9px; padding:11px; cursor:pointer; color:#fff; font-size:15px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:7px;">
+        <span style="font-size:18px;">▶️</span> YouTube
+      </button>
+      <button id="btnIptv" style="flex:1; background:#1c1c1c; border:2px solid #262626; border-radius:9px; padding:11px; cursor:pointer; color:#fff; font-size:15px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:7px;">
+        <span style="font-size:18px;">📺</span> IPTV
+      </button>
+    </div>
+    <button id="btnStop" style="background:#150707; border:2px solid #3a1212; border-radius:9px; padding:10px; cursor:pointer; color:#ff4545; font-size:14px; font-weight:800; letter-spacing:1.5px; text-transform:uppercase; display:flex; align-items:center; justify-content:center; gap:8px;">
+      <span style="font-size:18px;">⏹</span> Parar Transmissão
+    </button>
+  </div>
+</div>
+
+<!-- ── PROMOS ── -->
+<div style="padding:16px;">
+  <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px;">
+    <div class="label" style="margin-bottom:0;">Central de Promoções</div>
+    <div style="background:#0a160e; border:1px solid #162a1e; border-radius:20px; padding:3px 10px;">
+      <span style="font-family:'Barlow Condensed',sans-serif; font-size:11px; font-weight:700; color:#00e676; letter-spacing:0.5px;">Digital Signage</span>
+    </div>
+  </div>
+
+  <div id="presetGrid" style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;"></div>
+
+  <div style="display:flex; flex-direction:column; gap:8px;">
+    <button class="preset" id="btnHappy" style="padding:16px 18px; font-size:19px;">
+      <span style="font-size:26px; line-height:1;">⚡</span>
+      <div style="flex:1; text-align:left;">
+        <div style="line-height:1.1;">Happy Hour</div>
+        <div style="font-size:12px; color:#00e676; font-family:'Barlow',sans-serif; font-weight:600; margin-top:3px;">50% em todas as cervejas · 18h–20h</div>
+      </div>
+      <div style="background:rgba(0,230,118,0.12); border-radius:8px; padding:4px 9px; font-size:11px; font-weight:800; color:#00e676; flex-shrink:0;">→ TV</div>
+    </button>
+
+    <!-- Custom promo -->
+    <div style="background:#161616; border:2px solid #262626; border-radius:14px; padding:12px 14px; display:flex; flex-direction:column; gap:8px;">
+      <div style="font-size:10px; font-weight:700; color:#3a3a3a; letter-spacing:1.5px; text-transform:uppercase;">✏️ Promoção Personalizada</div>
+      <input id="customTitle" type="text" placeholder="Título — ex: Balde 5 Brahmas"
+        style="background:#0d0d0d; border:1.5px solid #2a2a2a; border-radius:9px; padding:10px 12px; color:#fff; font-size:15px; font-weight:600; outline:none;" />
+      <div style="display:flex; gap:8px;">
+        <input id="customDesc" type="text" placeholder="Descrição"
+          style="flex:1; background:#0d0d0d; border:1.5px solid #2a2a2a; border-radius:9px; padding:10px 12px; color:#fff; font-size:15px; font-weight:600; outline:none;" />
+        <input id="customPrice" type="text" placeholder="R$ 40" style="width:90px; background:#0d0d0d; border:1.5px solid #2a2a2a; border-radius:9px; padding:10px 12px; color:#f5c518; font-size:15px; font-weight:700; outline:none;" />
+      </div>
+      <button id="btnCustom" style="background:#f5c518; border:none; border-radius:9px; padding:11px; cursor:pointer; font-size:15px; font-weight:800; color:#0a0a0a; letter-spacing:0.5px;">→ Enviar para TV</button>
+    </div>
+
+    <button class="preset" id="btnClear" style="background:#150707; border:2px solid #1e0a0a; color:#ff4545; justify-content:center; gap:10px; font-size:16px; letter-spacing:1.5px; text-transform:uppercase; font-weight:800; padding:15px;">
+      <span style="font-size:20px; line-height:1;">🛑</span> Limpar Tela
+    </button>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const PRESETS = [
+  { id: 'chopp',    icon: '🍺', title: '🍺 CHOPP GELADO',     desc: 'Válido somente hoje! Peça ao garçom!', price: 'R$ 10,00', color: '#f5c518' },
+  { id: 'fritas',   icon: '🍟', title: '🍟 PORÇÃO DE FRITAS',  desc: 'Crocante e quentinha! Peça já!',       price: 'R$ 35,00', color: '#ff6b35' },
+  { id: 'heineken', icon: '🍺', title: '🍺 BALDE DE HEINEKEN', desc: '5 garrafinhas geladas!',               price: 'R$ 50,00', color: '#f5c518' },
+  { id: 'combo',    icon: '🍔', title: '🍔 COMBO DO DIA',       desc: 'Hambúrguer + fritas + bebida',         price: 'R$ 45,00', color: '#ff6b35' },
+];
+
+const HAPPY = { title: '⚡ HAPPY HOUR', desc: '50% em todas as cervejas · das 18h às 20h', price: '' };
+
+const $ = (id) => document.getElementById(id);
+let toastTimer;
+function toast(msg, ok = true) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.style.borderColor = ok ? '#163020' : '#3a1212';
+  t.style.color = ok ? '#00e676' : '#ff4545';
+  t.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 2400);
+}
+
+async function api(path, body) {
+  try {
+    const opts = { method: 'POST', headers: { 'Content-Type': 'application/json' } };
+    if (body !== undefined) opts.body = JSON.stringify(body);
+    const res = await fetch(path, opts);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    return data;
+  } catch (err) {
+    toast('Erro: ' + err.message, false);
+    throw err;
+  }
+}
+
+// --- Source control ---
+function startSource(type) {
+  const url = $('srcUrl').value.trim();
+  if (!url) { toast('Cole uma URL primeiro', false); $('srcUrl').focus(); return; }
+  api('/api/source', { type, url }).then(() => toast('Transmitindo ' + (type === 'youtube' ? 'YouTube' : 'IPTV')));
+}
+$('btnYoutube').onclick = () => startSource('youtube');
+$('btnIptv').onclick = () => startSource('iptv');
+$('btnStop').onclick = () => api('/api/stop').then(() => toast('Transmissão parada'));
+
+// --- Promos ---
+function sendPromo(p) {
+  const body = { action: 'show_promo', title: p.title, description: p.desc };
+  if (p.price) body.price = p.price;
+  api('/api/signage', body).then(() => toast('Promo enviada: ' + p.title));
+}
+
+// Build preset grid
+const grid = $('presetGrid');
+PRESETS.forEach((p) => {
+  const btn = document.createElement('button');
+  btn.className = 'preset';
+  btn.innerHTML = `
+    <span style="font-size:22px; flex-shrink:0;">${p.icon}</span>
+    <div style="flex:1; text-align:left;">
+      <div>${p.title.replace(/^[^ ]+ /, '')}</div>
+      <div style="font-size:12px; color:${p.color}; font-family:'Barlow',sans-serif; font-weight:600; margin-top:2px;">${p.price}</div>
+    </div>`;
+  btn.onclick = () => sendPromo(p);
+  grid.appendChild(btn);
+});
+
+$('btnHappy').onclick = () => sendPromo(HAPPY);
+$('btnClear').onclick = () => api('/api/signage', { action: 'clear' }).then(() => toast('Tela limpa'));
+
+$('btnCustom').onclick = () => {
+  const title = $('customTitle').value.trim();
+  const desc = $('customDesc').value.trim();
+  const price = $('customPrice').value.trim();
+  if (!title) { toast('Informe um título', false); $('customTitle').focus(); return; }
+  if (!desc) { toast('Informe uma descrição', false); $('customDesc').focus(); return; }
+  const body = { action: 'show_promo', title, description: desc };
+  if (price) body.price = price;
+  api('/api/signage', body).then(() => toast('Promo personalizada enviada'));
+};
+
+// --- Status polling ---
+const SOURCE_LABELS = { youtube: 'YouTube', iptv: 'IPTV' };
+const STATUS_TEXT = { idle: 'INATIVO', starting: 'INICIANDO', streaming: 'AO VIVO', error: 'ERRO' };
+const STATUS_COLOR = { idle: '#555', starting: '#f5c518', streaming: '#cc0a0a', error: '#cc0a0a' };
+
+async function poll() {
+  try {
+    const res = await fetch('/api/status');
+    const s = await res.json();
+    // TVs
+    const n = s.connectedTVs ?? 0;
+    $('tvsLabel').textContent = n + (n === 1 ? ' TV' : ' TVs');
+    // Status badge
+    $('statusText').textContent = STATUS_TEXT[s.status] || s.status;
+    $('liveBadge').style.background = STATUS_COLOR[s.status] || '#555';
+    const live = s.status === 'streaming';
+    $('nowAccent').style.opacity = live ? '1' : '0.2';
+    // Source
+    if (s.source) {
+      $('sourceBadge').textContent = SOURCE_LABELS[s.source.type] || s.source.type.toUpperCase();
+      $('sourceLabel').textContent = s.source.url;
+      $('sourceSub').innerHTML = '<span>📡</span><span>Transmitindo em ' + n + (n === 1 ? ' tela' : ' telas') + '</span>';
+    } else {
+      $('sourceBadge').textContent = '';
+      $('sourceLabel').textContent = 'Nenhuma transmissão';
+      $('sourceSub').innerHTML = '<span>📡</span><span>Inativo</span>';
+    }
+  } catch {
+    $('tvsLabel').textContent = 'offline';
+  }
+}
+poll();
+setInterval(poll, 2000);
+</script>
+</body>
+</html>

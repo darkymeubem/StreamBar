@@ -185,6 +185,17 @@ describe('createServer', () => {
     existsSpy.mockRestore()
   })
 
+  it('GET /panel serves the manager control panel HTML', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpGet(`http://127.0.0.1:${port}/panel`)
+
+    expect(statusCode).toBe(200)
+    expect(body).toContain('Painel do Gerente')
+  })
+
   // --- POST /api/source ---
 
   it('POST /api/source with valid IPTV source returns 200 { ok: true } and calls ffmpegManager.start', async () => {

@@ -73,6 +73,11 @@ export function createServer(port: number): AgentCoreServer {
     path.dirname(__filename),
     '../../public',
   )
+  // Manager control panel — shipped as a static file (not wiped by web-receiver build)
+  const panelFile = path.resolve(
+    path.dirname(__filename),
+    '../../static/panel.html',
+  )
 
   const httpServer = http.createServer(
     (req: http.IncomingMessage, res: http.ServerResponse) => {
@@ -83,6 +88,12 @@ export function createServer(port: number): AgentCoreServer {
       if (method === 'OPTIONS') {
         res.writeHead(204, CORS_HEADERS)
         res.end()
+        return
+      }
+
+      // --- Manager control panel ---
+      if ((url === '/panel' || url === '/panel/') && method === 'GET') {
+        serveStaticFile(res, panelFile)
         return
       }
 

@@ -5,7 +5,7 @@
   "identifier": "com.streambar.agent",
   "build": {
     "frontendDist": "../dist",
-    "devUrl": "http://localhost:8080",
+    "devUrl": "http://localhost:8080/panel",
     "beforeDevCommand": "",
     "beforeBuildCommand": ""
   },
@@ -14,11 +14,13 @@
       {
         "label": "main",
         "title": "StreamBar Agent",
-        "width": 400,
-        "height": 300,
-        "resizable": false,
+        "width": 460,
+        "height": 880,
+        "minWidth": 420,
+        "minHeight": 600,
+        "resizable": true,
         "center": true,
-        "visible": false
+        "visible": true
       }
     ],
     "security": {
