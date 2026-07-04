@@ -6,11 +6,6 @@ packages/agent-core/public/
 .env.local
 *.env
 
-# Claude Code — instruções e specs internas
-CLAUDE.md
-.claude/
-.specs/
-
 # Playwright MCP (screenshots temporários)
 .playwright-mcp/
 
