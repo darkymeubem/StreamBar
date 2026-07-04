@@ -1,0 +1,605 @@
+# v2-hls-broadcast — Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Transformar o pipeline V2 de "fMP4 via WebSocket + MSE manual" em "HLS via HTTP + hls.js", com sincronia ≤0,5s, painel web na raiz e empacotamento em `StreamBar.exe`.
+
+**Architecture:** FFmpeg escreve segmentos HLS num tmpdir; o servidor HTTP existente (`ws/server.ts`) os serve em `/hls/*`; as TVs tocam com hls.js e usam o WS `/control` para registro, heartbeat, relógio e overlay. Tauri e o broadcaster WS de vídeo são removidos.
+
+**Tech Stack:** Node 20 + TypeScript (ESM, sem `any`), `ws`, Vitest; Svelte 5 + Vite + hls.js; FFmpeg + yt-dlp; pnpm workspace; `@yao-pkg/pkg` para o exe.
+
+## Global Constraints
+
+- **Nunca `any` em TypeScript** (CLAUDE.md). Tipos do protocolo em `packages/shared`.
+- **Qualidade (RNF5):** resolução/fps da fonte preservados; teto `-maxrate 8M -bufsize 16M` (padrão), configurável 8/5/3 Mbps; `-c:v copy` quando a fonte já é H.264.
+- **HLS:** `-hls_time 2 -hls_list_size 6 -hls_flags delete_segments+independent_segments`; playlist com `Cache-Control: no-store`.
+- **Sincronia (RF4):** alvo global = live edge − 6s; erro >0,15s → `playbackRate` 0.95–1.05; erro >3s → seek.
+- **YouTube (D5):** download acompanhado (yt-dlp → arquivo + follow-reader), **nunca** `--get-url`. `yt-dlp -U` no startup.
+- Trocar de fonte mata o FFmpeg anterior antes de criar o novo (já garantido por `FFmpegManager.start`).
+- Comandos de teste: `pnpm -F @streambar/agent-core test`, `pnpm -F @streambar/web-receiver test` (Vitest run).
+- Commits atômicos por task, mensagens em pt-BR estilo conventional commits (padrão do repo).
+
+---
+
+### Task 1: Saída HLS no pipeline (config + args)
+
+**Files:**
+- Create: `packages/agent-core/src/config.ts`
+- Create: `packages/agent-core/src/hls/output.ts`
+- Test: `packages/agent-core/src/hls/output.test.ts`
+- Modify: `packages/agent-core/src/ffmpeg/sources.ts` (funções `resolveIPTV` e `resolveYouTube`: trocar a saída `-f mpegts pipe:1` pela saída HLS)
+
+**Interfaces:**
+- Produces: `getMaxrate(): string` / `setMaxrate(v: '8M'|'5M'|'3M'): void` (config.ts); `hlsDir(): string`, `prepareHlsDir(): void`, `buildHlsOutputArgs(video: 'copy' | 'transcode'): string[]` (output.ts). `hlsDir()` = `path.join(os.tmpdir(), 'streambar-hls')`; playlist final = `<hlsDir>/live.m3u8`.
+
+- [ ] **Step 1: Teste falhando**
+
+```ts
+// packages/agent-core/src/hls/output.test.ts
+import { describe, it, expect } from 'vitest'
+import os from 'node:os'
+import path from 'node:path'
+import { hlsDir, buildHlsOutputArgs } from './output.js'
+import { setMaxrate } from '../config.js'
+
+describe('hls output', () => {
+  it('hlsDir aponta para tmpdir/streambar-hls', () => {
+    expect(hlsDir()).toBe(path.join(os.tmpdir(), 'streambar-hls'))
+  })
+
+  it('modo copy usa -c:v copy e flags HLS obrigatórias', () => {
+    const args = buildHlsOutputArgs('copy')
+    expect(args).toContain('copy')
+    const i = args.indexOf('-c:v')
+    expect(args[i + 1]).toBe('copy')
+    expect(args).toContain('-hls_time')
+    expect(args[args.indexOf('-hls_time') + 1]).toBe('2')
+    expect(args[args.indexOf('-hls_list_size') + 1]).toBe('6')
+    expect(args[args.indexOf('-hls_flags') + 1]).toBe('delete_segments+independent_segments')
+    expect(args[args.length - 1]).toBe(path.join(hlsDir(), 'live.m3u8'))
+  })
+
+  it('modo transcode usa libx264 high 4.2 com maxrate configurável', () => {
+    setMaxrate('5M')
+    const args = buildHlsOutputArgs('transcode')
+    expect(args[args.indexOf('-c:v') + 1]).toBe('libx264')
+    expect(args[args.indexOf('-profile:v') + 1]).toBe('high')
+    expect(args[args.indexOf('-maxrate') + 1]).toBe('5M')
+    expect(args[args.indexOf('-bufsize') + 1]).toBe('10M')
+    setMaxrate('8M')
+  })
+})
+```
+
+- [ ] **Step 2: Rodar e ver falhar** — `pnpm -F @streambar/agent-core exec vitest run src/hls/output.test.ts` → FAIL (módulo não existe).
+
+- [ ] **Step 3: Implementar**
+
+```ts
+// packages/agent-core/src/config.ts
+export type Maxrate = '8M' | '5M' | '3M'
+let maxrate: Maxrate = '8M'
+export function getMaxrate(): Maxrate { return maxrate }
+export function setMaxrate(v: Maxrate): void { maxrate = v }
+/** bufsize = 2x maxrate */
+export function getBufsize(): string {
+  return `${Number(maxrate.replace('M', '')) * 2}M`
+}
+```
+
+```ts
+// packages/agent-core/src/hls/output.ts
+import os from 'node:os'
+import fs from 'node:fs'
+import path from 'node:path'
+import { getMaxrate, getBufsize } from '../config.js'
+
+export function hlsDir(): string {
+  return path.join(os.tmpdir(), 'streambar-hls')
+}
+
+/** Recria o diretório vazio antes de cada transmissão (segmentos velhos fora). */
+export function prepareHlsDir(): void {
+  fs.rmSync(hlsDir(), { recursive: true, force: true })
+  fs.mkdirSync(hlsDir(), { recursive: true })
+}
+
+/**
+ * Args de SAÍDA do ffmpeg para HLS.
+ * 'copy'      → fonte já é H.264 dentro do teto (YouTube avc1): sem transcodificar.
+ * 'transcode' → IPTV/desconhecido: libx264 high@4.2 aguenta 1080p60 (RNF5).
+ */
+export function buildHlsOutputArgs(video: 'copy' | 'transcode'): string[] {
+  const videoArgs =
+    video === 'copy'
+      ? ['-c:v', 'copy']
+      : [
+          '-c:v', 'libx264',
+          '-preset', 'veryfast',
+          '-profile:v', 'high',
+          '-level', '4.2',
+          '-maxrate', getMaxrate(),
+          '-bufsize', getBufsize(),
+        ]
+  return [
+    ...videoArgs,
+    '-c:a', 'aac', '-ar', '44100', '-b:a', '128k',
+    '-f', 'hls',
+    '-hls_time', '2',
+    '-hls_list_size', '6',
+    '-hls_flags', 'delete_segments+independent_segments',
+    path.join(hlsDir(), 'live.m3u8'),
+  ]
+}
+```
+
+Em `sources.ts`: importar `buildHlsOutputArgs` e `prepareHlsDir`; em `resolveIPTV` substituir tudo de `'-c:v'` até `'pipe:1'` por `...buildHlsOutputArgs('transcode')`; em `resolveYouTube` substituir de `'-c:v'` até `'pipe:1'` por `...buildHlsOutputArgs('copy')` (o resto do resolveYouTube muda na Task 8). Chamar `prepareHlsDir()` no início de `resolveSource`.
+
+Adicionar o resolver de **arquivo local** (RF1) e aceitá-lo em `resolveSource` (o tipo `'file'` entra oficialmente em `Source` na Task 4; até lá, ampliar o union local em `types/index.ts`):
+
+```ts
+function resolveFile(source: Source): FfmpegSpawnConfig {
+  // -re: lê o arquivo em tempo real — sem isso o ffmpeg gera o HLS inteiro de uma vez
+  return { args: ['-re', '-i', source.url, ...buildHlsOutputArgs('transcode')] }
+}
+```
+
+E em `ws/server.ts`, na validação de `POST /api/source`, aceitar `'file'` além de `'iptv'`/`'youtube'` (mensagem de erro: `type must be iptv, youtube or file`).
+
+- [ ] **Step 4: Rodar testes** — `pnpm -F @streambar/agent-core test` → tudo verde (os testes existentes de `sources`/`manager` que asserirem `pipe:1`/mpegts devem ser atualizados para as novas flags HLS — ajustar as asserções, não apagar os testes).
+
+- [ ] **Step 5: Commit** — `git add packages/agent-core/src && git commit -m "feat(hls): saída HLS no pipeline com maxrate configurável"`
+
+---
+
+### Task 2: Servir `/hls/*` por HTTP
+
+**Files:**
+- Modify: `packages/agent-core/src/ws/server.ts` (antes do bloco "--- Static file serving ---", ~linha 230)
+- Test: `packages/agent-core/src/ws/server.test.ts` (adicionar casos)
+
+**Interfaces:**
+- Consumes: `hlsDir()` da Task 1.
+- Produces: `GET /hls/<arquivo>` → 200 com o arquivo; `.m3u8` com `Cache-Control: no-store` e MIME `application/vnd.apple.mpegurl`; `.ts`/`.m4s` com `Cache-Control: no-cache`.
+
+- [ ] **Step 1: Teste falhando** (padrão dos testes existentes em `server.test.ts` — sobe `createServer(porta efêmera)` e faz fetch):
+
+```ts
+it('serve playlist HLS com no-store', async () => {
+  fs.mkdirSync(hlsDir(), { recursive: true })
+  fs.writeFileSync(path.join(hlsDir(), 'live.m3u8'), '#EXTM3U\n')
+  const res = await fetch(`http://localhost:${port}/hls/live.m3u8`)
+  expect(res.status).toBe(200)
+  expect(res.headers.get('cache-control')).toBe('no-store')
+  expect(res.headers.get('content-type')).toBe('application/vnd.apple.mpegurl')
+})
+
+it('bloqueia path traversal em /hls', async () => {
+  const res = await fetch(`http://localhost:${port}/hls/..%2f..%2fetc%2fpasswd`)
+  expect(res.status).toBe(403)
+})
+```
+
+- [ ] **Step 2: Rodar e ver falhar** — `pnpm -F @streambar/agent-core exec vitest run src/ws/server.test.ts` → FAIL (404).
+
+- [ ] **Step 3: Implementar** — em `server.ts`, dentro do handler HTTP, antes do serving estático:
+
+```ts
+if (url.startsWith('/hls/') && method === 'GET') {
+  const name = decodeURIComponent(url.slice('/hls/'.length).split('?')[0] ?? '')
+  const file = path.resolve(hlsDir(), name)
+  if (!file.startsWith(path.resolve(hlsDir()) + path.sep)) {
+    res.writeHead(403, CORS_HEADERS)
+    res.end()
+    return
+  }
+  fs.readFile(file, (err, data) => {
+    if (err) {
+      res.writeHead(404, CORS_HEADERS)
+      res.end()
+      return
+    }
+    const isPlaylist = file.endsWith('.m3u8')
+    res.writeHead(200, {
+      ...CORS_HEADERS,
+      'Content-Type': isPlaylist ? 'application/vnd.apple.mpegurl' : 'video/mp2t',
+      'Cache-Control': isPlaylist ? 'no-store' : 'no-cache',
+    })
+    res.end(data)
+  })
+  return
+}
+```
+
+- [ ] **Step 4: Rodar testes** — verde.
+- [ ] **Step 5: Commit** — `git commit -m "feat(hls): rota /hls/* com no-store na playlist"`
+
+---
+
+### Task 3: Receiver mínimo com hls.js (PROVA DE RISCO)
+
+**Files:**
+- Modify: `packages/web-receiver/package.json` (trocar dep `mpegts.js` → `hls.js@^1.5`)
+- Create: `packages/web-receiver/src/lib/hls-player.ts`
+- Modify: `packages/web-receiver/src/components/VideoPlayer.svelte` (usar hls-player em vez de mse-player)
+
+**Interfaces:**
+- Produces: `attachHls(video: HTMLVideoElement, url: string): { destroy(): void }` — anexa hls.js em modo live com retry infinito.
+
+- [ ] **Step 1: Implementar o player** (sem teste unitário — o "teste" desta task é a box real; a lógica sincronizável testável vem na Task 7):
+
+```ts
+// packages/web-receiver/src/lib/hls-player.ts
+import Hls from 'hls.js'
+
+export interface HlsHandle { hls: Hls | null; destroy(): void }
+
+export function attachHls(video: HTMLVideoElement, url: string): HlsHandle {
+  if (!Hls.isSupported()) {
+    // WebView antigo com HLS nativo (raro em box Android, comum em iOS)
+    video.src = url
+    void video.play()
+    return { hls: null, destroy: () => { video.src = '' } }
+  }
+  const hls = new Hls({
+    liveSyncDuration: 6,        // alvo: 6s atrás do live edge (base da sincronia, Task 7)
+    liveMaxLatencyDuration: 10,
+    maxBufferLength: 12,
+  })
+  hls.on(Hls.Events.ERROR, (_evt, data) => {
+    if (!data.fatal) return
+    // Retry infinito: transmissão pode estar parada ou servidor reiniciando (RF7)
+    setTimeout(() => {
+      hls.destroy()
+      const next = attachHls(video, url)
+      handle.hls = next.hls
+    }, 2000)
+  })
+  hls.loadSource(url)
+  hls.attachMedia(video)
+  const handle: HlsHandle = { hls, destroy: () => hls.destroy() }
+  return handle
+}
+```
+
+Em `VideoPlayer.svelte`: substituir o uso de `mse-player`/`mpegts.js` por `attachHls(videoEl, '/hls/live.m3u8')` no `onMount` (em dev, prefixar com `http://localhost:8080`); `<video muted autoplay playsinline>` (autoplay em kiosk exige muted). `pnpm install` após trocar a dep.
+
+- [ ] **Step 2: Teste local** — rodar `pnpm -F @streambar/agent-core dev`, iniciar uma fonte IPTV/arquivo via `POST /api/source`, abrir `http://localhost:8080/` no Chrome do PC → vídeo toca via HLS. (`pnpm -F @streambar/web-receiver build` antes, pois o agent-core serve `public/`.)
+
+- [ ] **Step 3: CHECKPOINT DE CAMPO (bloqueante)** — na box Android real com kiosk browser: abrir `http://<IP do PC>:8080/` e validar: (a) toca; (b) autoplay muted funciona; (c) sobrevive a reboot da box; (d) 30 min sem travar. **Se falhar aqui, parar o plano e voltar ao design** — é o único risco externo do projeto (critério de sucesso nº 5 da spec).
+
+- [ ] **Step 4: Commit** — `git commit -m "feat(receiver): player hls.js substitui MSE manual (prova de risco ok)"`
+
+---
+
+### Task 4: Pacote `@streambar/shared` (protocolo WS)
+
+**Files:**
+- Create: `packages/shared/package.json`, `packages/shared/tsconfig.json`, `packages/shared/src/index.ts`
+- Modify: `packages/agent-core/package.json` e `packages/web-receiver/package.json` (dep `"@streambar/shared": "workspace:*"`)
+- Modify: `packages/agent-core/src/types/index.ts` (re-exportar do shared; manter `Source`/`ServerStatus`)
+
+**Interfaces:**
+- Produces (única fonte de verdade do protocolo — TODAS as tasks seguintes usam estes nomes):
+
+```ts
+// packages/shared/src/index.ts
+export interface Source { type: 'iptv' | 'youtube' | 'file'; url: string }
+
+export type SignageEvent =
+  | { action: 'show_promo'; title: string; description: string; price?: string }
+  | { action: 'clear' }
+  | { action: 'ping' }
+
+export interface TvInfo {
+  id: string
+  name: string
+  online: boolean
+  /** true = exibindo transmissão; false = tela de descanso */
+  live: boolean
+  lastSeen: number
+}
+
+export interface StreamState {
+  status: 'idle' | 'starting' | 'streaming' | 'error'
+  source?: Source
+}
+
+/** TV/painel → servidor */
+export type ClientMessage =
+  | { kind: 'register'; id: string; name: string }      // TV se apresenta
+  | { kind: 'heartbeat'; id: string }
+  | { kind: 'clock:ping'; t0: number }                  // t0 = Date.now() da TV
+  | { kind: 'panel:subscribe' }                          // painel quer receber state
+
+/** servidor → TV/painel */
+export type ServerMessage =
+  | { kind: 'clock:pong'; t0: number; server: number }  // server = Date.now() do servidor
+  | { kind: 'tv:live'; live: boolean }                  // liga/desliga esta TV
+  | { kind: 'signage'; event: SignageEvent }
+  | { kind: 'state'; tvs: TvInfo[]; stream: StreamState }
+```
+
+- [ ] **Step 1: Criar o pacote** — `package.json`: `{ "name": "@streambar/shared", "version": "0.1.0", "type": "module", "main": "src/index.ts", "types": "src/index.ts" }` (consumido como TS puro via workspace — sem build). `tsconfig.json` igual ao do agent-core. Escrever `src/index.ts` acima.
+- [ ] **Step 2: Rewire** — `agent-core/src/types/index.ts` vira `export * from '@streambar/shared'` mantendo `ServerStatus`. `pnpm install`.
+- [ ] **Step 3: Verificar** — `pnpm -F @streambar/agent-core exec tsc --noEmit` e `pnpm -F @streambar/agent-core test` → verdes.
+- [ ] **Step 4: Commit** — `git commit -m "feat(shared): pacote com protocolo WS tipado"`
+
+---
+
+### Task 5: Registro/estado das TVs no servidor
+
+**Files:**
+- Create: `packages/agent-core/src/tv/store.ts`
+- Test: `packages/agent-core/src/tv/store.test.ts`
+- Modify: `packages/agent-core/src/ws/server.ts` (rota `/control`: tratar `ClientMessage`; novos endpoints REST)
+
+**Interfaces:**
+- Consumes: tipos da Task 4.
+- Produces: classe `TvStore`: `register(id, name, ws): void`, `heartbeat(id): void`, `list(): TvInfo[]`, `setLive(id, live): boolean` (envia `tv:live` pelo ws da TV; false se offline), `sweep(nowMs): void` (marca offline se `lastSeen` > 15s), persistência de nomes em `data/tvs.json` (load no construtor, save no register). Singleton `tvStore`. REST: `POST /api/tv/:id/live` body `{ "live": boolean }`; `GET /api/tvs` → `TvInfo[]`. Todo evento que muda estado dispara broadcast `{ kind: 'state', ... }` para os sockets que enviaram `panel:subscribe`.
+
+- [ ] **Step 1: Testes falhando**
+
+```ts
+// packages/agent-core/src/tv/store.test.ts
+import { describe, it, expect, vi } from 'vitest'
+import { TvStore } from './store.js'
+
+function fakeWs() { return { send: vi.fn(), readyState: 1 } as never }
+
+describe('TvStore', () => {
+  it('registra e lista TVs', () => {
+    const s = new TvStore('/dev/null')
+    s.register('tv-1', 'Balcão', fakeWs())
+    expect(s.list()).toMatchObject([{ id: 'tv-1', name: 'Balcão', online: true, live: true }])
+  })
+
+  it('sweep marca offline após 15s sem heartbeat', () => {
+    const s = new TvStore('/dev/null')
+    s.register('tv-1', 'Balcão', fakeWs())
+    s.sweep(Date.now() + 16_000)
+    expect(s.list()[0]?.online).toBe(false)
+  })
+
+  it('setLive envia tv:live pelo socket da TV', () => {
+    const s = new TvStore('/dev/null')
+    const ws = fakeWs()
+    s.register('tv-1', 'Balcão', ws)
+    expect(s.setLive('tv-1', false)).toBe(true)
+    expect((ws as { send: ReturnType<typeof vi.fn> }).send)
+      .toHaveBeenCalledWith(JSON.stringify({ kind: 'tv:live', live: false }))
+  })
+})
+```
+
+- [ ] **Step 2: Ver falhar**, **Step 3: Implementar** `TvStore` (Map interna `id → { info: TvInfo; ws: WebSocket | null }`; construtor recebe caminho do snapshot; `fs.readFileSync`/`writeFileSync` com try/catch silencioso; `setInterval(sweep, 5000)` fica FORA da classe, no wiring do server, para a classe ser testável). Singleton: `export const tvStore = new TvStore(path.join(process.cwd(), 'data', 'tvs.json'))`.
+
+- [ ] **Step 4: Wiring no `/control`** em `server.ts`:
+
+```ts
+ws.on('message', (raw: Buffer) => {
+  let msg: ClientMessage
+  try { msg = JSON.parse(raw.toString()) as ClientMessage } catch { return }
+  if (msg.kind === 'register') { tvStore.register(msg.id, msg.name, ws); broadcastState() }
+  else if (msg.kind === 'heartbeat') tvStore.heartbeat(msg.id)
+  else if (msg.kind === 'clock:ping') {
+    ws.send(JSON.stringify({ kind: 'clock:pong', t0: msg.t0, server: Date.now() }))
+  } else if (msg.kind === 'panel:subscribe') { panelClients.add(ws); sendState(ws) }
+})
+```
+
+`broadcastState()` monta `{ kind: 'state', tvs: tvStore.list(), stream: { status: ffmpegManager.status(), ...(src ? { source: src } : {}) } }` e envia aos `panelClients`. Chamar também em `ffmpegManager.on('status-change')`. Endpoints REST: `POST /api/tv/:id/live` (validar id `[a-zA-Z0-9-]{1,64}` — lição da V1) e `GET /api/tvs`. `SignageEvent` no `/control` passa a ir embrulhado: `{ kind: 'signage', event }` (atualizar `broadcastControl`).
+
+- [ ] **Step 5: Testes + typecheck** verdes; **Step 6: Commit** — `git commit -m "feat(tv): registro, heartbeat e controle individual por TV"`
+
+---
+
+### Task 6: Telas do receiver + cliente WS
+
+**Files:**
+- Create: `packages/web-receiver/src/lib/receiver-state.ts` (máquina de estados pura)
+- Test: `packages/web-receiver/src/lib/receiver-state.test.ts` (adicionar Vitest ao pacote: dev-dep `vitest`, script `"test": "vitest run"`)
+- Rewrite: `packages/web-receiver/src/lib/ws-client.ts`
+- Modify: `packages/web-receiver/src/App.svelte`
+
+**Interfaces:**
+- Consumes: protocolo da Task 4; `attachHls` da Task 3.
+- Produces: `type Screen = 'pairing' | 'idle' | 'live' | 'reconnecting'`; `reduce(current: Screen, ev: ReceiverEvent): Screen` com `type ReceiverEvent = { t: 'named' } | { t: 'ws:open' } | { t: 'ws:down' } | { t: 'live'; on: boolean }`; `connectControl(url, handlers): { send(m: ClientMessage): void; close(): void }` com reconexão exponencial (1s→2s→4s, teto 10s) e heartbeat a cada 5s.
+
+- [ ] **Step 1: Teste falhando da máquina de estados**
+
+```ts
+import { describe, it, expect } from 'vitest'
+import { reduce } from './receiver-state.js'
+
+describe('receiver state', () => {
+  it('sem nome fica em pairing mesmo com ws aberto', () => {
+    expect(reduce('pairing', { t: 'ws:open' })).toBe('pairing')
+  })
+  it('após nomear e conectar, começa em idle (descanso)', () => {
+    expect(reduce(reduce('pairing', { t: 'named' }), { t: 'ws:open' })).toBe('idle')
+  })
+  it('tv:live liga e desliga a tela ao vivo', () => {
+    expect(reduce('idle', { t: 'live', on: true })).toBe('live')
+    expect(reduce('live', { t: 'live', on: false })).toBe('idle')
+  })
+  it('queda de ws leva a reconnecting, exceto durante pairing', () => {
+    expect(reduce('live', { t: 'ws:down' })).toBe('reconnecting')
+    expect(reduce('pairing', { t: 'ws:down' })).toBe('pairing')
+  })
+  it('reconectar volta para idle e espera tv:live', () => {
+    expect(reduce('reconnecting', { t: 'ws:open' })).toBe('idle')
+  })
+})
+```
+
+- [ ] **Step 2: Ver falhar; implementar** `reduce` (switch puro, ~20 linhas, estado `named` implícito: `named` transiciona `pairing → idle` pendente de `ws:open` — modelar com estado interno `'named-waiting'` se necessário e cobrir no teste).
+- [ ] **Step 3: `ws-client.ts`** — conectar `ws://<host>/control`; no open: enviar `register` (`id` = `crypto.randomUUID()` persistido em `localStorage['streambar-tv-id']`, `name` de `localStorage['streambar-tv-name']`), iniciar heartbeat 5s e clock pings (Task 7); dispatch de `ServerMessage` para handlers (`onLive`, `onSignage`, `onClockPong`); no close: agendar reconexão e emitir `ws:down`.
+- [ ] **Step 4: `App.svelte`** — render por `Screen`: *pairing* = input de nome (fonte grande, dá pra usar com controle remoto da box) que salva no localStorage e emite `named`; *idle* = tela preta com logo/nome do bar e nome da TV no canto; *live* = `<VideoPlayer>` + `<SignageOverlay>`; *reconnecting* = idle + selo "reconectando…". O `<video>` continua montado em idle (pausado) para retomar rápido.
+- [ ] **Step 5: Testes + build** — `pnpm -F @streambar/web-receiver test` e `build` verdes. Smoke manual no Chrome.
+- [ ] **Step 6: Commit** — `git commit -m "feat(receiver): telas pairing/idle/live/reconnecting + cliente WS com heartbeat"`
+
+---
+
+### Task 7: Sincronia ≤0,5s
+
+**Files:**
+- Create: `packages/web-receiver/src/lib/sync.ts`
+- Test: `packages/web-receiver/src/lib/sync.test.ts`
+- Modify: `packages/web-receiver/src/components/VideoPlayer.svelte` (loop de ajuste)
+- Modify: `packages/web-receiver/src/lib/ws-client.ts` (clock pings)
+
+**Interfaces:**
+- Consumes: `clock:ping`/`clock:pong` (Task 4/5); `HlsHandle` (Task 3).
+- Produces:
+
+```ts
+export interface ClockSample { t0: number; server: number; t1: number }
+/** Offset relógio-servidor − relógio-local, mediana das amostras (robusta a outliers de rede) */
+export function estimateOffset(samples: ClockSample[]): number
+export type Adjustment = { type: 'none' } | { type: 'rate'; rate: number } | { type: 'seek'; to: number }
+/** errorSec = posição atual − posição alvo (positivo = adiantado) */
+export function decideAdjustment(errorSec: number): Adjustment  // |e|≤0.15 none; ≤3 rate (0.95/1.05); >3 seek
+```
+
+- [ ] **Step 1: Testes falhando**
+
+```ts
+import { describe, it, expect } from 'vitest'
+import { estimateOffset, decideAdjustment } from './sync.js'
+
+describe('sync', () => {
+  it('offset = mediana de (server − meio do RTT)', () => {
+    const mk = (t0: number, server: number, t1: number) => ({ t0, server, t1 })
+    // offset real +1000ms, RTTs variados, um outlier
+    const samples = [mk(0, 1010, 20), mk(100, 1105, 110), mk(200, 1201, 202), mk(300, 9999, 310)]
+    const off = estimateOffset(samples)
+    expect(off).toBeGreaterThan(900)
+    expect(off).toBeLessThan(1100)
+  })
+  it('dentro de 0,15s não mexe', () => {
+    expect(decideAdjustment(0.1)).toEqual({ type: 'none' })
+    expect(decideAdjustment(-0.14)).toEqual({ type: 'none' })
+  })
+  it('adiantado desacelera, atrasado acelera', () => {
+    expect(decideAdjustment(1.0)).toEqual({ type: 'rate', rate: 0.95 })
+    expect(decideAdjustment(-1.0)).toEqual({ type: 'rate', rate: 1.05 })
+  })
+  it('acima de 3s pede seek', () => {
+    expect(decideAdjustment(5).type).toBe('seek')
+    expect(decideAdjustment(-5).type).toBe('seek')
+  })
+})
+```
+
+- [ ] **Step 2: Ver falhar; implementar** (`estimateOffset`: para cada amostra `offset_i = server − (t0 + (t1 − t0) / 2)`, retorna mediana; `decideAdjustment`: thresholds das Global Constraints; `seek.to` fica por conta do chamador — retornar `{ type: 'seek', to: 0 }` e o VideoPlayer calcula o alvo).
+- [ ] **Step 3: Integração no VideoPlayer** — a cada 1s: alvo = `hls.liveSyncPosition` (já embute os 6s de `liveSyncDuration`); erro = `video.currentTime − alvo`; aplicar `decideAdjustment`: `rate` → `video.playbackRate = rate` (e voltar a 1.0 quando `none`); `seek` → `video.currentTime = alvo`. Clock pings: 5 amostras no boot + 1 a cada 30s, janela das últimas 8 (o offset serve de telemetria/validação de defasagem entre TVs; o alvo primário vem do hls.js — mesma playlist + mesmo `liveSyncDuration` = mesmo ponto).
+- [ ] **Step 3b: Detector de playlist estagnada (RF7)** — no mesmo loop de 1s: se `hls.liveSyncPosition` não avançou por >10s com a tela em `live`, exibir selo "sinal instável" (mesmo componente visual do "reconectando…" da Task 6); esconder quando voltar a avançar.
+- [ ] **Step 4: Testes verdes; validação manual** — duas abas do Chrome lado a lado tocando: pausar uma por 2s (DevTools) e ver a convergência em <30s. Com as boxes: critério de sucesso nº 3 da spec.
+- [ ] **Step 5: Commit** — `git commit -m "feat(sync): convergência por playbackRate com relógio do servidor"`
+
+---
+
+### Task 8: YouTube via download acompanhado (D5)
+
+**Files:**
+- Modify: `packages/agent-core/src/ffmpeg/sources.ts` (reescrever `resolveYouTube`; `createFollowReader` já existe no arquivo — usar)
+- Modify: `packages/agent-core/src/index.ts` (`yt-dlp -U` no boot)
+- Test: `packages/agent-core/src/ffmpeg/sources.test.ts`
+
+**Interfaces:**
+- Consumes: `createFollowReader(file, isDownloading)` (já no arquivo, linhas ~59-138); `buildHlsOutputArgs('copy')` (Task 1); `FfmpegSpawnConfig` (`stdinStream` + `cleanup` já suportados pelo `FFmpegManager._spawn`).
+- Produces: `resolveYouTube` retorna `{ args: ['-i', 'pipe:0', ...buildHlsOutputArgs('copy')], stdinStream, cleanup }`.
+
+- [ ] **Step 1: Teste falhando** (mock de `child_process.spawn` no padrão de `manager.test.ts`):
+
+```ts
+it('youtube usa download-para-arquivo + pipe:0, nunca --get-url', async () => {
+  const cfg = await resolveSource({ type: 'youtube', url: 'https://youtu.be/x' })
+  expect(spawnMock).toHaveBeenCalledWith('yt-dlp', expect.arrayContaining(['-o']), expect.anything())
+  expect(spawnMock.mock.calls.flat(2)).not.toContain('--get-url')
+  expect(cfg.args).toContain('pipe:0')
+  expect(cfg.stdinStream).toBeDefined()
+  expect(cfg.cleanup).toBeDefined()
+})
+```
+
+- [ ] **Step 2: Ver falhar; implementar** — portar o comportamento do commit `a71f41b` + follow-reader da main (referência: `git show main:server/src/services/ffmpeg.ts`, função `resolveYouTube`): `yt-dlp -f 'best[ext=mp4][vcodec^=avc1]/18/best[ext=mp4]/best' --no-part -o <tmpdir>/streambar-yt-<ts>.mp4 <url>`; aguardar `HEAD_START_BYTES` (8MB) ou fim do download (poll 250ms, timeout 30s — constantes já no arquivo); `stdinStream = createFollowReader(file, () => ytdlpAlive)`; `cleanup` mata o yt-dlp se vivo e apaga o arquivo. Sem `-re` (o pacing agora é o próprio HLS).
+- [ ] **Step 3: `yt-dlp -U` no startup** — em `index.ts`, antes do listen: `spawn('yt-dlp', ['-U'])` fire-and-forget com log de stderr (lição V1: yt-dlp quebra com frequência).
+- [ ] **Step 4: Testes verdes** + teste real: vídeo de 35+ min do YouTube roda até o fim (critério de sucesso nº 2 — pode rodar em paralelo com as próximas tasks, mas registrar o resultado aqui).
+- [ ] **Step 5: Commit** — `git commit -m "feat(youtube): download acompanhado + follow-reader (fim do --get-url)"`
+
+---
+
+### Task 9: Painel na raiz com grid de TVs
+
+**Files:**
+- Modify: `packages/agent-core/src/ws/server.ts` (rotas: painel em `/`, receiver em `/tv`; `POST /api/config`; `GET /api/setup`)
+- Modify: `packages/agent-core/static/panel.html` (grid de TVs + URL/QR + seletor de qualidade)
+- Modify: `packages/web-receiver/vite.config.ts` (`base: '/tv/'`)
+- Test: `packages/agent-core/src/ws/server.test.ts` (novos endpoints)
+
+**Interfaces:**
+- Consumes: `tvStore` (Task 5), `setMaxrate` (Task 1).
+- Produces: `GET /` → panel.html; `GET /tv` (e assets sob `/tv/*`) → web-receiver; `GET /api/setup` → `{ "tvUrl": "http://<ip-lan>:8080/tv", "qrDataUrl": "data:image/png;base64,..." }` (dep nova: `qrcode` + `@types/qrcode`; IP via `os.networkInterfaces()` — primeira IPv4 não-interna); `POST /api/config` body `{ "maxrate": "8M" | "5M" | "3M" }`.
+
+- [ ] **Step 1: Testes falhando** — `GET /api/setup` retorna `tvUrl` com IP LAN e `qrDataUrl` começando com `data:image/png`; `POST /api/config` com `"5M"` → 200 e `getMaxrate() === '5M'`; com `"99M"` → 400.
+- [ ] **Step 2: Ver falhar; implementar rotas** — mover o bloco do panel para `url === '/'`; servir web-receiver sob `/tv` (strip do prefixo antes do resolve em `publicDir`; SPA fallback para `/tv/index.html`).
+- [ ] **Step 3: panel.html** — adicionar seção "TVs" (grid: nome, bolinha online/offline, toggle No ar/Descanso chamando `POST /api/tv/:id/live`), seção "Instalação" (URL grande + `<img>` do QR via `/api/setup`), seletor "Qualidade: Alta 8M / Média 5M / Econômica 3M" via `POST /api/config`. Atualização do grid: WS `/control` + `{ kind: 'panel:subscribe' }` (padrão `api()` já existente no arquivo, ~linha 165). Banner de erro quando `stream.status === 'error'` (RF7).
+- [ ] **Step 4: Testes + smoke manual** (celular na mesma rede abre `http://<ip>:8080/`, controla TV individual).
+- [ ] **Step 5: Commit** — `git commit -m "feat(panel): painel na raiz, grid de TVs, QR de instalação e qualidade"`
+
+---
+
+### Task 10: Remoção do legado (broadcaster, MSE, Tauri)
+
+**Files:**
+- Delete: `packages/agent-core/src/ffmpeg/broadcaster.ts` + `broadcaster.test.ts`; `packages/web-receiver/src/lib/mse-player.ts`; `packages/tauri-agent/` (pacote inteiro)
+- Modify: `packages/agent-core/src/index.ts` (remover import/wiring do broadcaster), `packages/agent-core/src/ws/server.ts` (remover rota WS `/stream` e `streamClients`; `connectedTVs` passa a ser `tvStore.list().filter(t => t.online).length`), `packages/web-receiver/package.json` (garantir que `mpegts.js` saiu)
+
+- [ ] **Step 1: Deletar e desfiar** os pontos acima; `pnpm install` para atualizar o lockfile.
+- [ ] **Step 2: Verificar** — `pnpm -F @streambar/agent-core exec tsc --noEmit`, testes dos dois pacotes, `pnpm -F @streambar/web-receiver build` → tudo verde; `grep -r broadcaster packages/agent-core/src` vazio.
+- [ ] **Step 3: Commit** — `git commit -m "refactor: remove broadcaster WS, MSE manual e tauri-agent (D1/D2)"`
+
+---
+
+### Task 11: Empacotamento `StreamBar.exe`
+
+**Files:**
+- Create: `packages/agent-core/scripts/build-exe.mjs`, `packages/agent-core/src/launcher.ts`
+- Modify: `packages/agent-core/package.json` (script `"dist": "node scripts/build-exe.mjs"`, dev-deps `esbuild` + `@yao-pkg/pkg`), `packages/agent-core/src/index.ts` (chamar launcher)
+- Modify: `.specs/features/v2-hls-broadcast/design.md` (trocar "ícone na bandeja" por "janela de console" — bandeja exigiria dependência nativa; console com título e instrução clara cumpre o mesmo papel com zero complexidade)
+
+**Interfaces:**
+- Produces: pasta `release/` com `StreamBar.exe` + `README.txt`; o exe: sobe o servidor, abre o browser em `http://localhost:8080`, mantém console aberto com título "StreamBar — feche esta janela para parar".
+
+- [ ] **Step 1: launcher.ts**
+
+```ts
+import { exec } from 'node:child_process'
+
+export function openBrowser(url: string): void {
+  if (process.platform === 'win32') exec(`start "" "${url}"`)
+  else if (process.platform === 'darwin') exec(`open "${url}"`)
+  else exec(`xdg-open "${url}"`)
+}
+```
+
+Em `index.ts`, após o listening e apenas fora de dev: `process.title = 'StreamBar'`, log da URL do painel e das TVs (via mesmo helper de IP do `/api/setup`), `openBrowser('http://localhost:8080')`.
+
+- [ ] **Step 2: build-exe.mjs** — (1) `vite build` do web-receiver → `agent-core/public`; (2) `esbuild src/index.ts --bundle --platform=node --format=cjs --outfile=build/server.cjs` (externals nenhum — `ws` e `qrcode` empacotam); (3) `pkg build/server.cjs --targets node20-win-x64 --output release/StreamBar.exe` com `assets` incluindo `public/**` e `static/panel.html` (config `pkg` no package.json); (4) escrever `release/README.txt`: instruções de colocar `ffmpeg.exe` e `yt-dlp.exe` na mesma pasta (com URLs oficiais de download) e liberar no firewall na 1ª execução. FFmpeg/yt-dlp resolvidos via `PATH` + pasta do exe (prepend `path.dirname(process.execPath)` ao `PATH` no boot quando `process.pkg` existir).
+- [ ] **Step 3: Teste real** — `pnpm -F @streambar/agent-core dist`; copiar `release/` para uma pasta limpa com os dois exes; duplo clique: browser abre no painel, box na rede toca. Matar e reabrir o exe: TVs voltam sozinhas (critério nº 4).
+- [ ] **Step 4: Commit** — `git commit -m "feat(dist): StreamBar.exe único com launcher de browser"`
+
+---
+
+### Task 12: Homologação (critérios de sucesso da spec)
+
+Checklist manual — registrar resultados no `STATE.md`:
+
+- [ ] **Instalação 3 passos** por procedimento escrito, do zero (PC limpo + 2 boxes), sem intervenção técnica além do README.
+- [ ] **YouTube 35+ min** até o fim, sem truncar (se a Task 8 já validou, referenciar).
+- [ ] **Sincronia**: duas TVs lado a lado, defasagem imperceptível (≤ ~0,5s) por 15 min.
+- [ ] **Queda do servidor**: fechar o exe por 30s e reabrir → todas as TVs voltam sem toque.
+- [ ] **Qualidade**: fonte 1080p60 exibida sem downscale; trocar para 5M/3M pelo painel surte efeito na próxima transmissão.
+- [ ] Atualizar `STATE.md` e `ROADMAP.md`; commit final — `git commit -m "docs: homologação v2-hls-broadcast"`.
