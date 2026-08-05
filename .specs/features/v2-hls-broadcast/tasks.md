@@ -162,7 +162,7 @@ E em `ws/server.ts`, na validação de `POST /api/source`, aceitar `'file'` alé
 - Consumes: `hlsDir()` da Task 1.
 - Produces: `GET /hls/<arquivo>` → 200 com o arquivo; `.m3u8` com `Cache-Control: no-store` e MIME `application/vnd.apple.mpegurl`; `.ts`/`.m4s` com `Cache-Control: no-cache`.
 
-- [ ] **Step 1: Teste falhando** (padrão dos testes existentes em `server.test.ts` — sobe `createServer(porta efêmera)` e faz fetch):
+- [x] **Step 1: Teste falhando** (padrão dos testes existentes em `server.test.ts` — sobe `createServer(porta efêmera)` e faz fetch):
 
 ```ts
 it('serve playlist HLS com no-store', async () => {
@@ -180,9 +180,9 @@ it('bloqueia path traversal em /hls', async () => {
 })
 ```
 
-- [ ] **Step 2: Rodar e ver falhar** — `pnpm -F @streambar/agent-core exec vitest run src/ws/server.test.ts` → FAIL (404).
+- [x] **Step 2: Rodar e ver falhar** — `pnpm -F @streambar/agent-core exec vitest run src/ws/server.test.ts` → FAIL (404).
 
-- [ ] **Step 3: Implementar** — em `server.ts`, dentro do handler HTTP, antes do serving estático:
+- [x] **Step 3: Implementar** — em `server.ts`, dentro do handler HTTP, antes do serving estático (usei `httpGet`/`httpPost` — os helpers já existentes no arquivo — em vez de `fetch`, pra ficar consistente com o resto do `server.test.ts`; adicionei também um teste de segmento `.ts` e um de 404):
 
 ```ts
 if (url.startsWith('/hls/') && method === 'GET') {
@@ -211,8 +211,8 @@ if (url.startsWith('/hls/') && method === 'GET') {
 }
 ```
 
-- [ ] **Step 4: Rodar testes** — verde.
-- [ ] **Step 5: Commit** — `git commit -m "feat(hls): rota /hls/* com no-store na playlist"`
+- [x] **Step 4: Rodar testes** — verde (32/32, `tsc --noEmit` limpo).
+- [x] **Step 5: Commit** — `git commit -m "feat(hls): rota /hls/* com no-store na playlist"` → `15f3105`
 
 ---
 
