@@ -14,6 +14,7 @@ pub fn run() {
             let menu = Menu::with_items(app, &[&quit_item])?;
 
             TrayIconBuilder::new()
+                .icon(app.default_window_icon().cloned().unwrap())
                 .menu(&menu)
                 .on_menu_event(|app, event| {
                     if event.id == "quit" {
