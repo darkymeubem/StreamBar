@@ -132,9 +132,9 @@ export function createServer(port: number): AgentCoreServer {
               return
             }
             const { type, url: sourceUrl } = parsed as Record<string, unknown>
-            if (type !== 'iptv' && type !== 'youtube') {
+            if (type !== 'iptv' && type !== 'youtube' && type !== 'file') {
               res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
-              res.end(JSON.stringify({ error: 'type must be iptv or youtube' }))
+              res.end(JSON.stringify({ error: 'type must be iptv, youtube or file' }))
               return
             }
             if (typeof sourceUrl !== 'string' || sourceUrl.trim() === '') {

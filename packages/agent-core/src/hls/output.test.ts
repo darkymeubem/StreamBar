@@ -1,0 +1,33 @@
+import { describe, it, expect } from 'vitest'
+import os from 'node:os'
+import path from 'node:path'
+import { hlsDir, buildHlsOutputArgs } from './output.js'
+import { setMaxrate } from '../config.js'
+
+describe('hls output', () => {
+  it('hlsDir aponta para tmpdir/streambar-hls', () => {
+    expect(hlsDir()).toBe(path.join(os.tmpdir(), 'streambar-hls'))
+  })
+
+  it('modo copy usa -c:v copy e flags HLS obrigatórias', () => {
+    const args = buildHlsOutputArgs('copy')
+    expect(args).toContain('copy')
+    const i = args.indexOf('-c:v')
+    expect(args[i + 1]).toBe('copy')
+    expect(args).toContain('-hls_time')
+    expect(args[args.indexOf('-hls_time') + 1]).toBe('2')
+    expect(args[args.indexOf('-hls_list_size') + 1]).toBe('6')
+    expect(args[args.indexOf('-hls_flags') + 1]).toBe('delete_segments+independent_segments')
+    expect(args[args.length - 1]).toBe(path.join(hlsDir(), 'live.m3u8'))
+  })
+
+  it('modo transcode usa libx264 high 4.2 com maxrate configurável', () => {
+    setMaxrate('5M')
+    const args = buildHlsOutputArgs('transcode')
+    expect(args[args.indexOf('-c:v') + 1]).toBe('libx264')
+    expect(args[args.indexOf('-profile:v') + 1]).toBe('high')
+    expect(args[args.indexOf('-maxrate') + 1]).toBe('5M')
+    expect(args[args.indexOf('-bufsize') + 1]).toBe('10M')
+    setMaxrate('8M')
+  })
+})

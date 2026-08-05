@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 import type { Source } from '../types/index.js'
+import { buildHlsOutputArgs, prepareHlsDir } from '../hls/output.js'
 
 // How many bytes to download before starting the FFmpeg stream.
 // Prevents premature-EOF when yt-dlp is still writing and FFmpeg reads past it.
@@ -31,18 +32,18 @@ function resolveIPTV(source: Source): FfmpegSpawnConfig {
       '-reconnect_streamed', '1',
       '-reconnect_delay_max', '5',
       '-i', source.url,
-      '-c:v', 'libx264',
-      '-preset', 'ultrafast',
-      '-tune', 'zerolatency',
-      '-profile:v', 'baseline',
-      '-level', '3.1',
-      '-c:a', 'aac',
-      '-ar', '44100',
-      '-b:a', '128k',
-      '-f', 'mpegts',
-      'pipe:1',
+      ...buildHlsOutputArgs('transcode'),
     ],
   }
+}
+
+// ---------------------------------------------------------------------------
+// Local file resolver
+// ---------------------------------------------------------------------------
+
+function resolveFile(source: Source): FfmpegSpawnConfig {
+  // -re: lê o arquivo em tempo real — sem isso o ffmpeg gera o HLS inteiro de uma vez
+  return { args: ['-re', '-i', source.url, ...buildHlsOutputArgs('transcode')] }
 }
 
 // ---------------------------------------------------------------------------
@@ -166,13 +167,7 @@ async function resolveYouTube(source: Source): Promise<FfmpegSpawnConfig> {
     args: [
       '-re',
       '-i', directUrl,
-      '-c:v', 'copy',
-      '-c:a', 'aac',
-      '-ar', '44100',
-      '-b:a', '128k',
-      '-f', 'mpegts',
-      '-pat_period', '0.1',
-      'pipe:1',
+      ...buildHlsOutputArgs('copy'),
     ],
   }
 }
@@ -182,8 +177,12 @@ async function resolveYouTube(source: Source): Promise<FfmpegSpawnConfig> {
 // ---------------------------------------------------------------------------
 
 export async function resolveSource(source: Source): Promise<FfmpegSpawnConfig> {
+  prepareHlsDir()
   if (source.type === 'youtube') {
     return resolveYouTube(source)
+  }
+  if (source.type === 'file') {
+    return resolveFile(source)
   }
   return resolveIPTV(source)
 }

@@ -1,5 +1,6 @@
 export interface Source {
-  type: 'iptv' | 'youtube'
+  // 'file' entra oficialmente no protocolo compartilhado na Task 4 — union local até lá.
+  type: 'iptv' | 'youtube' | 'file'
   url: string
 }
 
