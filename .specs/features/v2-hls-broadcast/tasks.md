@@ -320,10 +320,10 @@ export type ServerMessage =
   | { kind: 'state'; tvs: TvInfo[]; stream: StreamState }
 ```
 
-- [ ] **Step 1: Criar o pacote** — `package.json`: `{ "name": "@streambar/shared", "version": "0.1.0", "type": "module", "main": "src/index.ts", "types": "src/index.ts" }` (consumido como TS puro via workspace — sem build). `tsconfig.json` igual ao do agent-core. Escrever `src/index.ts` acima.
-- [ ] **Step 2: Rewire** — `agent-core/src/types/index.ts` vira `export * from '@streambar/shared'` mantendo `ServerStatus`. `pnpm install`.
-- [ ] **Step 3: Verificar** — `pnpm -F @streambar/agent-core exec tsc --noEmit` e `pnpm -F @streambar/agent-core test` → verdes.
-- [ ] **Step 4: Commit** — `git commit -m "feat(shared): pacote com protocolo WS tipado"`
+- [x] **Step 1: Criar o pacote** — `package.json`: `{ "name": "@streambar/shared", "version": "0.1.0", "type": "module", "main": "src/index.ts", "types": "src/index.ts" }` (consumido como TS puro via workspace — sem build). `tsconfig.json` igual ao do agent-core. Escrever `src/index.ts` acima.
+- [x] **Step 2: Rewire** — `agent-core/src/types/index.ts` vira `export * from '@streambar/shared'` mantendo `ServerStatus`. `pnpm install`. *(pnpm não estava instalado; instalei via `npm install -g pnpm@9 --force` — corepack falhou por verificação de assinatura nesta máquina.)*
+- [x] **Step 3: Verificar** — `pnpm -F @streambar/agent-core exec tsc --noEmit` e `pnpm -F @streambar/agent-core test` → verdes (33/33). `tsc --noEmit` e `vite build` do web-receiver também verdes.
+- [x] **Step 4: Commit** — `git commit -m "feat(shared): pacote com protocolo WS tipado"` → `9cee9be`
 
 ---
 
