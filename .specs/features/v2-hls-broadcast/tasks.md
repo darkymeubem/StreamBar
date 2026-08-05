@@ -32,7 +32,7 @@
 **Interfaces:**
 - Produces: `getMaxrate(): string` / `setMaxrate(v: '8M'|'5M'|'3M'): void` (config.ts); `hlsDir(): string`, `prepareHlsDir(): void`, `buildHlsOutputArgs(video: 'copy' | 'transcode'): string[]` (output.ts). `hlsDir()` = `path.join(os.tmpdir(), 'streambar-hls')`; playlist final = `<hlsDir>/live.m3u8`.
 
-- [ ] **Step 1: Teste falhando**
+- [x] **Step 1: Teste falhando**
 
 ```ts
 // packages/agent-core/src/hls/output.test.ts
@@ -71,9 +71,9 @@ describe('hls output', () => {
 })
 ```
 
-- [ ] **Step 2: Rodar e ver falhar** — `pnpm -F @streambar/agent-core exec vitest run src/hls/output.test.ts` → FAIL (módulo não existe).
+- [x] **Step 2: Rodar e ver falhar** — `pnpm -F @streambar/agent-core exec vitest run src/hls/output.test.ts` → FAIL (módulo não existe).
 
-- [ ] **Step 3: Implementar**
+- [x] **Step 3: Implementar**
 
 ```ts
 // packages/agent-core/src/config.ts
@@ -146,9 +146,9 @@ function resolveFile(source: Source): FfmpegSpawnConfig {
 
 E em `ws/server.ts`, na validação de `POST /api/source`, aceitar `'file'` além de `'iptv'`/`'youtube'` (mensagem de erro: `type must be iptv, youtube or file`).
 
-- [ ] **Step 4: Rodar testes** — `pnpm -F @streambar/agent-core test` → tudo verde (os testes existentes de `sources`/`manager` que asserirem `pipe:1`/mpegts devem ser atualizados para as novas flags HLS — ajustar as asserções, não apagar os testes).
+- [x] **Step 4: Rodar testes** — `pnpm -F @streambar/agent-core test` → tudo verde (os testes existentes de `sources`/`manager` que asserirem `pipe:1`/mpegts devem ser atualizados para as novas flags HLS — ajustar as asserções, não apagar os testes). *(nota: nenhum teste existente asserirá `pipe:1`/mpegts diretamente — `manager.test.ts` mocka `sources.js` inteiro — então nada precisou ser ajustado; 28/28 testes verdes, `tsc --noEmit` limpo.)*
 
-- [ ] **Step 5: Commit** — `git add packages/agent-core/src && git commit -m "feat(hls): saída HLS no pipeline com maxrate configurável"`
+- [x] **Step 5: Commit** — `git add packages/agent-core/src && git commit -m "feat(hls): saída HLS no pipeline com maxrate configurável"` → `73c1ceb`
 
 ---
 
