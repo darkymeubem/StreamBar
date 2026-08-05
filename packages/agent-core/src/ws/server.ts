@@ -6,6 +6,7 @@ import { WebSocketServer, WebSocket } from 'ws'
 import type { SignageEvent, Source } from '../types/index.js'
 import { broadcaster } from '../ffmpeg/broadcaster.js'
 import { ffmpegManager } from '../ffmpeg/manager.js'
+import { hlsDir } from '../hls/output.js'
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -224,6 +225,33 @@ export function createServer(port: number): AgentCoreServer {
             res.writeHead(500, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
             res.end(JSON.stringify({ error: 'Internal server error' }))
           })
+        return
+      }
+
+      // --- HLS segments/playlist ---
+      if (url.startsWith('/hls/') && method === 'GET') {
+        const name = decodeURIComponent(url.slice('/hls/'.length).split('?')[0] ?? '')
+        const dir = path.resolve(hlsDir())
+        const file = path.resolve(dir, name)
+        if (!file.startsWith(dir + path.sep)) {
+          res.writeHead(403, CORS_HEADERS)
+          res.end()
+          return
+        }
+        fs.readFile(file, (err, data) => {
+          if (err) {
+            res.writeHead(404, CORS_HEADERS)
+            res.end()
+            return
+          }
+          const isPlaylist = file.endsWith('.m3u8')
+          res.writeHead(200, {
+            ...CORS_HEADERS,
+            'Content-Type': isPlaylist ? 'application/vnd.apple.mpegurl' : 'video/mp2t',
+            'Cache-Control': isPlaylist ? 'no-store' : 'no-cache',
+          })
+          res.end(data)
+        })
         return
       }
 

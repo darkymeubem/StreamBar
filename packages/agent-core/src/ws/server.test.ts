@@ -1,10 +1,12 @@
 import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest'
 import http from 'node:http'
 import fs from 'node:fs'
+import path from 'node:path'
 import { createServer } from './server.js'
 import type { AgentCoreServer } from './server.js'
 import { ffmpegManager } from '../ffmpeg/manager.js'
 import { broadcaster } from '../ffmpeg/broadcaster.js'
+import { hlsDir } from '../hls/output.js'
 
 // Mock ffmpegManager so tests don't spawn real ffmpeg processes
 vi.mock('../ffmpeg/manager.js', () => {
@@ -38,7 +40,9 @@ afterEach(async () => {
   }
 })
 
-function httpGet(url: string): Promise<{ statusCode: number; body: string }> {
+function httpGet(
+  url: string,
+): Promise<{ statusCode: number; body: string; headers: http.IncomingHttpHeaders }> {
   return new Promise((resolve, reject) => {
     http.get(url, (res) => {
       const chunks: Buffer[] = []
@@ -47,6 +51,7 @@ function httpGet(url: string): Promise<{ statusCode: number; body: string }> {
         resolve({
           statusCode: res.statusCode ?? 0,
           body: Buffer.concat(chunks).toString('utf-8'),
+          headers: res.headers,
         })
       })
     }).on('error', reject)
@@ -194,6 +199,59 @@ describe('createServer', () => {
 
     expect(statusCode).toBe(200)
     expect(body).toContain('Painel do Gerente')
+  })
+
+  // --- /hls/* ---
+
+  it('serve playlist HLS com no-store', async () => {
+    fs.mkdirSync(hlsDir(), { recursive: true })
+    fs.writeFileSync(path.join(hlsDir(), 'live.m3u8'), '#EXTM3U\n')
+
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body, headers } = await httpGet(`http://127.0.0.1:${port}/hls/live.m3u8`)
+
+    expect(statusCode).toBe(200)
+    expect(body).toBe('#EXTM3U\n')
+    expect(headers['cache-control']).toBe('no-store')
+    expect(headers['content-type']).toBe('application/vnd.apple.mpegurl')
+  })
+
+  it('serve segmento .ts com no-cache', async () => {
+    fs.mkdirSync(hlsDir(), { recursive: true })
+    fs.writeFileSync(path.join(hlsDir(), 'seg0.ts'), 'fake-ts-data')
+
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, headers } = await httpGet(`http://127.0.0.1:${port}/hls/seg0.ts`)
+
+    expect(statusCode).toBe(200)
+    expect(headers['cache-control']).toBe('no-cache')
+    expect(headers['content-type']).toBe('video/mp2t')
+  })
+
+  it('404 quando o arquivo HLS não existe', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode } = await httpGet(`http://127.0.0.1:${port}/hls/nao-existe.m3u8`)
+
+    expect(statusCode).toBe(404)
+  })
+
+  it('bloqueia path traversal em /hls', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode } = await httpGet(`http://127.0.0.1:${port}/hls/..%2f..%2fetc%2fpasswd`)
+
+    expect(statusCode).toBe(403)
   })
 
   // --- POST /api/source ---
