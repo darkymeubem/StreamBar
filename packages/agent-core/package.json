@@ -10,6 +10,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@streambar/shared": "workspace:*",
     "ws": "^8.18.0"
   },
   "devDependencies": {

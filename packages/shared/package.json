@@ -1,0 +1,8 @@
+{
+  "name": "@streambar/shared",
+  "version": "0.1.0",
+  "description": "StreamBar v2 — protocolo compartilhado entre agent-core e web-receiver",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts"
+}
