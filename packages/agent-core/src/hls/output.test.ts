@@ -30,4 +30,13 @@ describe('hls output', () => {
     expect(args[args.indexOf('-bufsize') + 1]).toBe('10M')
     setMaxrate('8M')
   })
+
+  it('modo transcode força yuv420p e keyframe a cada 2s (achado em teste real com ffmpeg)', () => {
+    // Sem -pix_fmt yuv420p, fontes 4:2:2/4:4:4 falham no profile high.
+    // Sem -force_key_frames, os segmentos saem do tamanho do GOP (~8s), não de 2s.
+    const args = buildHlsOutputArgs('transcode')
+    expect(args[args.indexOf('-pix_fmt') + 1]).toBe('yuv420p')
+    expect(args[args.indexOf('-force_key_frames') + 1]).toBe('expr:gte(t,n_forced*2)')
+    expect(args[args.indexOf('-sc_threshold') + 1]).toBe('0')
+  })
 })

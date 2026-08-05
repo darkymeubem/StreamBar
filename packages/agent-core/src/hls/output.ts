@@ -25,10 +25,19 @@ export function buildHlsOutputArgs(video: 'copy' | 'transcode'): string[] {
       : [
           '-c:v', 'libx264',
           '-preset', 'veryfast',
+          // -pix_fmt yuv420p: força 4:2:0 — algumas fontes IPTV chegam em 4:2:2/4:4:4,
+          // que o profile "high" rejeita (validado com ffmpeg real: "high profile doesn't support 4:4:4").
+          '-pix_fmt', 'yuv420p',
           '-profile:v', 'high',
           '-level', '4.2',
           '-maxrate', getMaxrate(),
           '-bufsize', getBufsize(),
+          // Keyframe forçado a cada 2s (independente do fps/GOP da fonte) — sem isso
+          // -hls_time 2 só corta em keyframes existentes e os segmentos saem do tamanho
+          // do GOP default do libx264 (~8s), quebrando a sincronia alvo da Task 7.
+          // Validado com ffmpeg real: sem isso, segmentos de 8.33s em vez de 2s.
+          '-force_key_frames', 'expr:gte(t,n_forced*2)',
+          '-sc_threshold', '0',
         ]
   return [
     ...videoArgs,
