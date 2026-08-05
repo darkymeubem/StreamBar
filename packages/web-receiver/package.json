@@ -1,7 +1,7 @@
 {
   "name": "@streambar/web-receiver",
   "version": "0.1.0",
-  "description": "StreamBar v2 — Svelte 5 browser receiver: MSE video player + signage overlay",
+  "description": "StreamBar v2 — Svelte 5 browser receiver: HLS video player (hls.js) + signage overlay",
   "type": "module",
   "scripts": {
     "dev": "vite dev",
@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "svelte": "^5.0.0",
-    "mpegts.js": "^1.7.3"
+    "hls.js": "^1.5.17"
   },
   "devDependencies": {
     "vite": "^5.3.4",

@@ -1,20 +1,19 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte'
-  import { createMsePlayer } from '../lib/mse-player.js'
+  import { onDestroy, onMount } from 'svelte'
+  import { attachHls, type HlsHandle } from '../lib/hls-player.js'
 
   let videoEl: HTMLVideoElement
-  let player: ReturnType<typeof createMsePlayer>
+  let handle: HlsHandle | undefined
 
   onMount(() => {
     if (!videoEl) return
-    const host = window.location.hostname
-    const wsUrl = `ws://${host}:8080/stream`
-    player = createMsePlayer(videoEl, wsUrl)
-    player.connect()
+    // Em dev, o Vite serve em :5173 mas o HLS vem do agent-core em :8080.
+    const base = import.meta.env.DEV ? 'http://localhost:8080' : ''
+    handle = attachHls(videoEl, `${base}/hls/live.m3u8`)
   })
 
   onDestroy(() => {
-    player?.destroy()
+    handle?.destroy()
   })
 </script>
 
