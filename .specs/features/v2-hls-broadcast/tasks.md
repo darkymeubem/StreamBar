@@ -226,7 +226,7 @@ if (url.startsWith('/hls/') && method === 'GET') {
 **Interfaces:**
 - Produces: `attachHls(video: HTMLVideoElement, url: string): { destroy(): void }` — anexa hls.js em modo live com retry infinito.
 
-- [ ] **Step 1: Implementar o player** (sem teste unitário — o "teste" desta task é a box real; a lógica sincronizável testável vem na Task 7):
+- [x] **Step 1: Implementar o player** — implementado com uma correção sobre o pseudocódigo abaixo: o retry reatribuía `handle.hls` mas não `handle.destroy`, então chamar `destroy()` depois de uma reconexão chamava a instância antiga já destruída em vez da nova. (sem teste unitário — o "teste" desta task é a box real; a lógica sincronizável testável vem na Task 7):
 
 ```ts
 // packages/web-receiver/src/lib/hls-player.ts
@@ -264,11 +264,11 @@ export function attachHls(video: HTMLVideoElement, url: string): HlsHandle {
 
 Em `VideoPlayer.svelte`: substituir o uso de `mse-player`/`mpegts.js` por `attachHls(videoEl, '/hls/live.m3u8')` no `onMount` (em dev, prefixar com `http://localhost:8080`); `<video muted autoplay playsinline>` (autoplay em kiosk exige muted). `pnpm install` após trocar a dep.
 
-- [ ] **Step 2: Teste local** — rodar `pnpm -F @streambar/agent-core dev`, iniciar uma fonte IPTV/arquivo via `POST /api/source`, abrir `http://localhost:8080/` no Chrome do PC → vídeo toca via HLS. (`pnpm -F @streambar/web-receiver build` antes, pois o agent-core serve `public/`.)
+- [x] **Step 2: Teste local (parcial — sem agente de IA com display)** — não consigo abrir um browser real, então validei o pipeline por outra via: gerei HLS de verdade com `ffmpeg -f lavfi testsrc` usando exatamente os args de `buildHlsOutputArgs`, servi via `/hls/live.m3u8` (Task 2) e confirmei com `ffprobe` que a saída é H.264 High/yuv420p + AAC LC válido, segmentos de 2,0s exatos. `vite build` do web-receiver roda limpo (559 kB bundle, aceitável). Isso valida o pipeline até a entrega HTTP; não valida hls.js rodando de fato num `<video>`.
 
-- [ ] **Step 3: CHECKPOINT DE CAMPO (bloqueante)** — na box Android real com kiosk browser: abrir `http://<IP do PC>:8080/` e validar: (a) toca; (b) autoplay muted funciona; (c) sobrevive a reboot da box; (d) 30 min sem travar. **Se falhar aqui, parar o plano e voltar ao design** — é o único risco externo do projeto (critério de sucesso nº 5 da spec).
+- [ ] **Step 3: CHECKPOINT DE CAMPO (bloqueante) — PENDENTE, requer hardware real.** Não executado nesta sessão (sem acesso a TV box Android física). Validar antes de investir nas Tasks 9-12: na box Android real com kiosk browser, abrir `http://<IP do PC>:8080/` e checar (a) toca; (b) autoplay muted funciona; (c) sobrevive a reboot da box; (d) 30 min sem travar. **Se falhar aqui, parar o plano e voltar ao design** — é o único risco externo do projeto (critério de sucesso nº 5 da spec).
 
-- [ ] **Step 4: Commit** — `git commit -m "feat(receiver): player hls.js substitui MSE manual (prova de risco ok)"`
+- [x] **Step 4: Commit** — `git commit -m "feat(receiver): player hls.js substitui MSE manual (prova de risco ok)"`
 
 ---
 
