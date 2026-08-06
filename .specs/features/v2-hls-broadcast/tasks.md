@@ -462,7 +462,7 @@ export type Adjustment = { type: 'none' } | { type: 'rate'; rate: number } | { t
 export function decideAdjustment(errorSec: number): Adjustment  // |e|≤0.15 none; ≤3 rate (0.95/1.05); >3 seek
 ```
 
-- [ ] **Step 1: Testes falhando**
+- [x] **Step 1: Testes falhando**
 
 ```ts
 import { describe, it, expect } from 'vitest'
@@ -492,11 +492,11 @@ describe('sync', () => {
 })
 ```
 
-- [ ] **Step 2: Ver falhar; implementar** (`estimateOffset`: para cada amostra `offset_i = server − (t0 + (t1 − t0) / 2)`, retorna mediana; `decideAdjustment`: thresholds das Global Constraints; `seek.to` fica por conta do chamador — retornar `{ type: 'seek', to: 0 }` e o VideoPlayer calcula o alvo).
-- [ ] **Step 3: Integração no VideoPlayer** — a cada 1s: alvo = `hls.liveSyncPosition` (já embute os 6s de `liveSyncDuration`); erro = `video.currentTime − alvo`; aplicar `decideAdjustment`: `rate` → `video.playbackRate = rate` (e voltar a 1.0 quando `none`); `seek` → `video.currentTime = alvo`. Clock pings: 5 amostras no boot + 1 a cada 30s, janela das últimas 8 (o offset serve de telemetria/validação de defasagem entre TVs; o alvo primário vem do hls.js — mesma playlist + mesmo `liveSyncDuration` = mesmo ponto).
-- [ ] **Step 3b: Detector de playlist estagnada (RF7)** — no mesmo loop de 1s: se `hls.liveSyncPosition` não avançou por >10s com a tela em `live`, exibir selo "sinal instável" (mesmo componente visual do "reconectando…" da Task 6); esconder quando voltar a avançar.
-- [ ] **Step 4: Testes verdes; validação manual** — duas abas do Chrome lado a lado tocando: pausar uma por 2s (DevTools) e ver a convergência em <30s. Com as boxes: critério de sucesso nº 3 da spec.
-- [ ] **Step 5: Commit** — `git commit -m "feat(sync): convergência por playbackRate com relógio do servidor"`
+- [x] **Step 2: Ver falhar; implementar** (`estimateOffset`: para cada amostra `offset_i = server − (t0 + (t1 − t0) / 2)`, retorna mediana; `decideAdjustment`: thresholds das Global Constraints; `seek.to` fica por conta do chamador — retornar `{ type: 'seek', to: 0 }` e o VideoPlayer calcula o alvo). +2 testes meus cobrindo os limiares exatos e amostra única. 7/7 verdes.
+- [x] **Step 3: Integração no VideoPlayer** — a cada 1s: alvo = `hls.liveSyncPosition`; erro = `video.currentTime − alvo`; aplicar `decideAdjustment`. Clock pings implementados de verdade no ws-client.ts (5 no boot a cada 300ms + 1/30s, janela 8, offset logado via console.debug como telemetria). Achado durante a implementação: registro manual (`handle.send` quando o operador nomeia com o ws já aberto) não estava iniciando heartbeat/clock pings — só o `onopen` fazia isso; corrigido centralizando o disparo em `send()`.
+- [x] **Step 3b: Detector de playlist estagnada (RF7)** — implementado; selo "Sinal instável" como badge no canto (não tela cheia — o vídeo continua visível por baixo, diferente do "reconectando" que é sobre tela preta).
+- [x] **Step 4: Testes verdes** (14/14 no pacote); **validação manual — PENDENTE, requer hardware/browser real.** Não executado nesta sessão (duas abas de Chrome/boxes lado a lado). svelte-check (0 erros) e vite build cobrem a integração até onde dá sem um browser real.
+- [x] **Step 5: Commit** — `git commit -m "feat(sync): convergência por playbackRate com relógio do servidor"`
 
 ---
 
