@@ -1,40 +1,114 @@
-const BACKOFF_INITIAL = 1000
-const BACKOFF_MAX = 16000
+import type { ClientMessage, ServerMessage, SignageEvent } from '@streambar/shared'
 
-export function createWsClient(
-  url: string,
-  onMessage: (data: MessageEvent['data']) => void,
-  onOpen?: () => void,
+const BACKOFF_INITIAL_MS = 1000
+const BACKOFF_MAX_MS = 10000
+const HEARTBEAT_INTERVAL_MS = 5000
+const ID_KEY = 'streambar-tv-id'
+const NAME_KEY = 'streambar-tv-name'
+
+export interface ControlHandlers {
+  onOpen?: () => void
   onClose?: () => void
-): { connect(): void; destroy(): void } {
+  onLive?: (live: boolean) => void
+  onSignage?: (event: SignageEvent) => void
+  onClockPong?: (t0: number, server: number) => void
+}
+
+export interface ControlHandle {
+  /** Mesmo id usado internamente pro register/heartbeat — exposto para o
+   * chamador poder registrar manualmente assim que o nome for definido
+   * (App.svelte, na tela de pairing). */
+  readonly id: string
+  send(msg: ClientMessage): void
+  close(): void
+}
+
+function getOrCreateId(): string {
+  let id = localStorage.getItem(ID_KEY)
+  if (!id) {
+    id = crypto.randomUUID()
+    localStorage.setItem(ID_KEY, id)
+  }
+  return id
+}
+
+/**
+ * Conecta em `ws://.../control` com reconexão exponencial (1s→2s→4s…, teto
+ * 10s) e heartbeat a cada 5s enquanto registrada. Chama connect() sozinho —
+ * não precisa de um `.connect()` explícito do chamador.
+ */
+export function connectControl(url: string, handlers: ControlHandlers): ControlHandle {
+  const id = getOrCreateId()
   let ws: WebSocket | null = null
-  let backoff = BACKOFF_INITIAL
+  let backoff = BACKOFF_INITIAL_MS
   let destroyed = false
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null
+
+  function send(msg: ClientMessage): void {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(msg))
+    }
+  }
+
+  function stopHeartbeat(): void {
+    if (heartbeatTimer !== null) {
+      clearInterval(heartbeatTimer)
+      heartbeatTimer = null
+    }
+  }
+
+  function startHeartbeat(): void {
+    stopHeartbeat()
+    heartbeatTimer = setInterval(() => send({ kind: 'heartbeat', id }), HEARTBEAT_INTERVAL_MS)
+  }
 
   function connect(): void {
     if (destroyed) return
-
     ws = new WebSocket(url)
 
     ws.onopen = () => {
-      backoff = BACKOFF_INITIAL
-      onOpen?.()
+      backoff = BACKOFF_INITIAL_MS
+      // Reconexão de uma TV já nomeada em sessão anterior — registra sozinha.
+      // Se ainda não tem nome (primeira vez, tela de pairing), quem registra
+      // é o chamador (handle.send) assim que o operador digitar o nome.
+      const name = localStorage.getItem(NAME_KEY)
+      if (name) {
+        send({ kind: 'register', id, name })
+        startHeartbeat()
+      }
+      handlers.onOpen?.()
     }
 
     ws.onmessage = (event: MessageEvent) => {
-      onMessage(event.data)
+      let msg: ServerMessage
+      try {
+        msg = JSON.parse(event.data as string) as ServerMessage
+      } catch {
+        return
+      }
+      if (msg.kind === 'tv:live') {
+        handlers.onLive?.(msg.live)
+      } else if (msg.kind === 'signage') {
+        handlers.onSignage?.(msg.event)
+      } else if (msg.kind === 'clock:pong') {
+        handlers.onClockPong?.(msg.t0, msg.server)
+      }
+      // 'state' é o payload do painel — TVs nunca mandam panel:subscribe,
+      // então não deveria chegar aqui; ignorado com segurança se chegar.
     }
 
     ws.onclose = () => {
       ws = null
+      stopHeartbeat()
       if (!destroyed) {
+        handlers.onClose?.()
         scheduleReconnect()
       }
     }
 
     ws.onerror = () => {
-      // onerror is always followed by onclose — let onclose handle reconnect
+      // onerror é sempre seguido de onclose — deixa o onclose cuidar da reconexão
       ws?.close()
     }
   }
@@ -45,11 +119,12 @@ export function createWsClient(
       reconnectTimer = null
       connect()
     }, backoff)
-    backoff = Math.min(backoff * 2, BACKOFF_MAX)
+    backoff = Math.min(backoff * 2, BACKOFF_MAX_MS)
   }
 
-  function destroy(): void {
+  function close(): void {
     destroyed = true
+    stopHeartbeat()
     if (reconnectTimer !== null) {
       clearTimeout(reconnectTimer)
       reconnectTimer = null
@@ -62,8 +137,9 @@ export function createWsClient(
       ws.close()
       ws = null
     }
-    onClose?.()
   }
 
-  return { connect, destroy }
+  connect()
+
+  return { id, send, close }
 }

@@ -1,21 +1,22 @@
 <script lang="ts">
-  import { onMount, onDestroy } from 'svelte'
   import { fly } from 'svelte/transition'
-  import { createWsClient } from '../lib/ws-client.js'
+  import type { SignageEvent } from '@streambar/shared'
 
-  // SignageEvent types (inline — no shared type package yet)
-  type ShowPromoEvent = {
-    action: 'show_promo'
-    title: string
-    description: string
-    price?: string
-  }
-  type ClearEvent = { action: 'clear' }
-  type PingEvent = { action: 'ping' }
-  type SignageEvent = ShowPromoEvent | ClearEvent | PingEvent
+  // App.svelte é dona da única conexão /control (ws-client.ts) e repassa o
+  // último evento de signage recebido por prop — SignageOverlay não abre
+  // mais sua própria conexão WebSocket.
+  export let event: SignageEvent | null = null
+
+  type ShowPromoEvent = Extract<SignageEvent, { action: 'show_promo' }>
 
   let promo: ShowPromoEvent | null = null
-  let client: ReturnType<typeof createWsClient>
+
+  $: if (event?.action === 'show_promo') {
+    promo = event
+  } else if (event?.action === 'clear') {
+    promo = null
+  }
+  // action 'ping': ignorado — só serve de keepalive visual pro painel
 
   // Split a leading emoji off the title so it can be shown in the icon badge.
   const EMOJI_RE = /^(\p{Extended_Pictographic}(?:️)?)\s*/u
@@ -23,35 +24,6 @@
   $: icon = iconMatch ? iconMatch[1] : '⚡'
   $: headline = promo ? promo.title.replace(EMOJI_RE, '').trim() : ''
   $: tickerText = promo ? promo.description : ''
-
-  // Mensagem embrulhada do protocolo /control (packages/shared ServerMessage) —
-  // a reescrita completa do cliente WS vem na Task 6; por ora só desembrulha.
-  type ServerSignageMessage = { kind: 'signage'; event: SignageEvent }
-
-  onMount(() => {
-    const host = window.location.hostname
-    const wsUrl = `ws://${host}:8080/control`
-    client = createWsClient(wsUrl, (data) => {
-      try {
-        const msg = JSON.parse(data as string) as Partial<ServerSignageMessage>
-        if (msg.kind !== 'signage' || !msg.event) return
-        const event = msg.event
-        if (event.action === 'show_promo') {
-          promo = event
-        } else if (event.action === 'clear') {
-          promo = null
-        }
-        // ping: ignore
-      } catch {
-        // ignore malformed messages
-      }
-    })
-    client.connect()
-  })
-
-  onDestroy(() => {
-    client?.destroy()
-  })
 </script>
 
 {#if promo}
