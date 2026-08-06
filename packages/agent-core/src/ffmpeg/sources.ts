@@ -5,6 +5,7 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import type { Source } from '../types/index.js'
 import { buildHlsOutputArgs, prepareHlsDir } from '../hls/output.js'
+import { createFollowReader } from './follow-reader.js'
 
 // How many bytes to download before starting the FFmpeg stream.
 // Prevents premature-EOF when yt-dlp is still writing and FFmpeg reads past it.
@@ -47,128 +48,98 @@ function resolveFile(source: Source): FfmpegSpawnConfig {
 }
 
 // ---------------------------------------------------------------------------
-// YouTube resolver — yt-dlp download-to-file + follow-reader
+// YouTube resolver — yt-dlp download-to-file + follow-reader (D5)
+//
+// Nunca usa `--get-url`/CDN direto: o link expira e o YouTube pode estrangular
+// (SABR throttling) uma conexão de player, truncando vídeos longos. Baixar
+// pra arquivo com yt-dlp roda em velocidade real (sem estrangulamento) e o
+// follow-reader ("tail -f" nativo) garante que o ffmpeg nunca veja EOF
+// prematuro enquanto o download ainda está em andamento — só corte real de
+// verdade quando o download termina.
 // ---------------------------------------------------------------------------
 
 /**
- * Creates a "follow-reader" Readable that tails a file as it is being written.
- * Emits chunks as they arrive, then ends when the download process finishes.
- *
- * @param file         Path to the file being written by yt-dlp
- * @param isDownloading A function that returns true while yt-dlp is still running
+ * Espera o arquivo ter pelo menos HEAD_START_BYTES (ou o download terminar
+ * com algum dado) antes de liberar o ffmpeg pra começar — evita começar a
+ * transmitir com buffer insuficiente e imediatamente ficar sem dado.
  */
-function createFollowReader(file: string, isDownloading: () => boolean): Readable {
-  const BUF_SIZE = 256 * 1024
-  const buf = Buffer.allocUnsafe(BUF_SIZE)
-  let position = 0
-  let pushed = false
+function waitForHeadStart(file: string, isDownloading: () => boolean): Promise<void> {
+  const startedAt = Date.now()
+  return new Promise((resolve, reject) => {
+    const poll = (): void => {
+      let size = 0
+      try {
+        size = fs.statSync(file).size
+      } catch {
+        size = 0
+      }
+      const downloadDone = !isDownloading()
 
-  const readable = new Readable({
-    read() {
-      // The actual reading is driven by the async loop below; this is a no-op.
-    },
-  })
-
-  fs.open(file, 'r', (openErr, fd) => {
-    if (openErr) {
-      readable.destroy(openErr)
-      return
-    }
-
-    const done = (): void => {
-      fs.close(fd, () => {
-        // noop
-      })
-    }
-
-    const readNext = (): void => {
-      if (readable.destroyed) {
-        done()
+      if (size >= HEAD_START_BYTES || (downloadDone && size > 0)) {
+        resolve()
         return
       }
-
-      fs.read(fd, buf, 0, BUF_SIZE, position, (readErr, bytesRead) => {
-        if (readable.destroyed) {
-          done()
-          return
-        }
-
-        if (readErr) {
-          done()
-          readable.destroy(readErr)
-          return
-        }
-
-        if (bytesRead > 0) {
-          position += bytesRead
-          pushed = true
-          // Copy so the next iteration can reuse buf before the consumer flushes this chunk
-          const ok = readable.push(Buffer.from(buf.subarray(0, bytesRead)))
-          if (ok) {
-            setImmediate(readNext)
-          } else {
-            // Backpressure — wait for 'read' event (piped consumer drained)
-            readable.once('read', readNext)
-          }
-          return
-        }
-
-        // bytesRead === 0 → we have caught up to the current end of the file
-        if (!isDownloading()) {
-          if (!pushed) {
-            // Download produced nothing
-            done()
-            readable.destroy(new Error('yt-dlp produced no data'))
-            return
-          }
-          // Download complete — signal EOF
-          done()
-          readable.push(null)
-          return
-        }
-
-        // Download still in progress — wait and retry
-        setTimeout(readNext, HEAD_START_POLL_MS)
-      })
+      if (downloadDone && size === 0) {
+        reject(new Error('yt-dlp produced no data'))
+        return
+      }
+      if (Date.now() - startedAt > HEAD_START_TIMEOUT_MS) {
+        reject(new Error(`head-start timeout (${HEAD_START_TIMEOUT_MS}ms) — insufficient buffer`))
+        return
+      }
+      setTimeout(poll, HEAD_START_POLL_MS)
     }
-
-    readNext()
+    poll()
   })
-
-  return readable
 }
 
 async function resolveYouTube(source: Source): Promise<FfmpegSpawnConfig> {
-  // Resolve direct CDN URL via yt-dlp (fast — just an API call, no download)
-  const directUrl = await new Promise<string>((resolve, reject) => {
-    const ytdlp = spawn('yt-dlp', [
+  const tmpFile = path.join(os.tmpdir(), `streambar-yt-${Date.now()}.mp4`)
+
+  const ytdlp = spawn(
+    'yt-dlp',
+    [
       '-f', 'best[ext=mp4][vcodec^=avc1]/18/best[ext=mp4]/best',
-      '--get-url',
+      '--no-part',
+      '-o', tmpFile,
       source.url,
-    ])
-
-    let stdout = ''
-    ytdlp.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString() })
-    ytdlp.stderr.on('data', () => { /* suppress warnings */ })
-    ytdlp.on('close', (code) => {
-      // --get-url may return multiple lines (video + audio); take the first
-      const url = stdout.trim().split('\n')[0]?.trim() ?? ''
-      if (url.startsWith('http')) {
-        resolve(url)
-      } else {
-        reject(new Error(`yt-dlp exited with code=${code} — check URL validity or run yt-dlp -U`))
-      }
-    })
-    ytdlp.on('error', reject)
-  })
-
-  // FFmpeg downloads and remuxes directly from the CDN URL — no temp file
-  return {
-    args: [
-      '-re',
-      '-i', directUrl,
-      ...buildHlsOutputArgs('copy'),
     ],
+    { cwd: os.tmpdir() },
+  )
+
+  let ytdlpAlive = true
+  ytdlp.on('close', (code) => {
+    ytdlpAlive = false
+    if (code !== 0 && code !== null) {
+      console.error(`[sources] yt-dlp exited with code=${code} — run yt-dlp -U if this persists`)
+    }
+  })
+  ytdlp.on('error', (err: Error) => {
+    ytdlpAlive = false
+    console.error(`[sources] yt-dlp spawn error: ${err.message}`)
+  })
+  ytdlp.stderr.on('data', () => { /* suppress noisy warnings — close handler logs on real failure */ })
+
+  const killYtdlpAndUnlink = async (): Promise<void> => {
+    if (ytdlpAlive) ytdlp.kill('SIGTERM')
+    await fs.promises.unlink(tmpFile).catch(() => { /* best-effort — file may not exist yet */ })
+  }
+
+  try {
+    await waitForHeadStart(tmpFile, () => ytdlpAlive)
+  } catch (err) {
+    // Sem isso o yt-dlp e o arquivo parcial ficariam órfãos — ninguém mais vai
+    // chamar cleanup() porque resolveSource nunca chegou a devolver um config.
+    await killYtdlpAndUnlink()
+    throw err
+  }
+
+  return {
+    // -re não é mais necessário aqui: quem dá o ritmo agora é a própria saída
+    // HLS (-hls_time), não mais o multicast/pipe:1 direto da V1.
+    args: ['-i', 'pipe:0', ...buildHlsOutputArgs('copy')],
+    stdinStream: createFollowReader(tmpFile, () => ytdlpAlive),
+    cleanup: killYtdlpAndUnlink,
   }
 }
 

@@ -1,6 +1,17 @@
+import { spawn } from 'node:child_process'
 import { createServer } from './ws/server.js'
 import { ffmpegManager } from './ffmpeg/manager.js'
 import { broadcaster } from './ffmpeg/broadcaster.js'
+
+// yt-dlp quebra com frequência quando o YouTube muda sua API — lição da V1
+// (ver CLAUDE.md). Fire-and-forget: não atrasa o boot do servidor.
+const ytdlpUpdate = spawn('yt-dlp', ['-U'])
+ytdlpUpdate.stderr.on('data', (chunk: Buffer) => {
+  console.error(`[yt-dlp -U] ${chunk.toString().trim()}`)
+})
+ytdlpUpdate.on('error', (err: Error) => {
+  console.error(`[yt-dlp -U] falhou ao executar: ${err.message} — yt-dlp está instalado e no PATH?`)
+})
 
 const port = Number(process.env.PORT ?? 8080)
 const server = createServer(port)
