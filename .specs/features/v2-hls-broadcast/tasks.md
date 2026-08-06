@@ -543,11 +543,11 @@ it('youtube usa download-para-arquivo + pipe:0, nunca --get-url', async () => {
 - Consumes: `tvStore` (Task 5), `setMaxrate` (Task 1).
 - Produces: `GET /` → panel.html; `GET /tv` (e assets sob `/tv/*`) → web-receiver; `GET /api/setup` → `{ "tvUrl": "http://<ip-lan>:8080/tv", "qrDataUrl": "data:image/png;base64,..." }` (dep nova: `qrcode` + `@types/qrcode`; IP via `os.networkInterfaces()` — primeira IPv4 não-interna); `POST /api/config` body `{ "maxrate": "8M" | "5M" | "3M" }`.
 
-- [ ] **Step 1: Testes falhando** — `GET /api/setup` retorna `tvUrl` com IP LAN e `qrDataUrl` começando com `data:image/png`; `POST /api/config` com `"5M"` → 200 e `getMaxrate() === '5M'`; com `"99M"` → 400.
-- [ ] **Step 2: Ver falhar; implementar rotas** — mover o bloco do panel para `url === '/'`; servir web-receiver sob `/tv` (strip do prefixo antes do resolve em `publicDir`; SPA fallback para `/tv/index.html`).
-- [ ] **Step 3: panel.html** — adicionar seção "TVs" (grid: nome, bolinha online/offline, toggle No ar/Descanso chamando `POST /api/tv/:id/live`), seção "Instalação" (URL grande + `<img>` do QR via `/api/setup`), seletor "Qualidade: Alta 8M / Média 5M / Econômica 3M" via `POST /api/config`. Atualização do grid: WS `/control` + `{ kind: 'panel:subscribe' }` (padrão `api()` já existente no arquivo, ~linha 165). Banner de erro quando `stream.status === 'error'` (RF7).
-- [ ] **Step 4: Testes + smoke manual** (celular na mesma rede abre `http://<ip>:8080/`, controla TV individual).
-- [ ] **Step 5: Commit** — `git commit -m "feat(panel): painel na raiz, grid de TVs, QR de instalação e qualidade"`
+- [x] **Step 1: Testes falhando** — `GET /api/setup` retorna `tvUrl` com IP LAN e `qrDataUrl` começando com `data:image/png`; `POST /api/config` com `"5M"` → 200 e `getMaxrate() === '5M'`; com `"99M"` → 400.
+- [x] **Step 2: Ver falhar; implementar rotas** — feito. **Bug real achado testando com servidor de verdade:** `/api/setup` usava o argumento `port` de `createServer()` em vez da porta real do socket (`httpServer.address()`) — divergem quando `port=0`.
+- [x] **Step 3: panel.html** — feito conforme descrito.
+- [x] **Step 4: Testes + smoke manual** — testes automatizados 61/61. Smoke manual com celular real na rede não executado (sem hardware/rede de bar disponível nesta sessão); validei com um script Node batendo direto no servidor real (não mockado): `/`, `/tv`, `/tv/assets/<arquivo real>`, `/api/setup`, 404 em rota desconhecida — todos corretos.
+- [x] **Step 5: Commit** — `git commit -m "feat(panel): painel na raiz, grid de TVs, QR de instalação e qualidade"`
 
 ---
 
