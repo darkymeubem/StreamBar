@@ -2,20 +2,23 @@ import { describe, it, expect, afterEach, vi, beforeEach } from 'vitest'
 import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
+import { EventEmitter } from 'node:events'
 import { createServer } from './server.js'
 import type { AgentCoreServer } from './server.js'
 import { ffmpegManager } from '../ffmpeg/manager.js'
 import { broadcaster } from '../ffmpeg/broadcaster.js'
 import { hlsDir } from '../hls/output.js'
+import { tvStore } from '../tv/store.js'
 
-// Mock ffmpegManager so tests don't spawn real ffmpeg processes
+// Mock ffmpegManager so tests don't spawn real ffmpeg processes.
+// Real EventEmitter base so server.ts's .on('status-change', ...)/.off(...) wiring works.
 vi.mock('../ffmpeg/manager.js', () => {
-  const manager = {
+  const manager = Object.assign(new EventEmitter(), {
     start: vi.fn().mockResolvedValue(undefined),
     stop: vi.fn().mockResolvedValue(undefined),
     status: vi.fn().mockReturnValue('idle'),
     getSource: vi.fn().mockReturnValue(null),
-  }
+  })
   return { ffmpegManager: manager, FFmpegManager: vi.fn() }
 })
 
@@ -29,6 +32,18 @@ vi.mock('../ffmpeg/broadcaster.js', () => {
     pipe: vi.fn(),
   }
   return { broadcaster: bc, Broadcaster: vi.fn() }
+})
+
+// Mock tvStore so tests don't touch the real singleton or disk
+vi.mock('../tv/store.js', () => {
+  const store = {
+    register: vi.fn(),
+    heartbeat: vi.fn(),
+    list: vi.fn().mockReturnValue([]),
+    setLive: vi.fn().mockReturnValue(true),
+    sweep: vi.fn(),
+  }
+  return { tvStore: store, TvStore: vi.fn() }
 })
 
 let server: AgentCoreServer | undefined
@@ -115,6 +130,8 @@ describe('createServer', () => {
     vi.mocked(ffmpegManager.start).mockResolvedValue(undefined)
     vi.mocked(ffmpegManager.stop).mockResolvedValue(undefined)
     Object.defineProperty(broadcaster, 'clientCount', { get: () => 0, configurable: true })
+    vi.mocked(tvStore.list).mockReturnValue([])
+    vi.mocked(tvStore.setLive).mockReturnValue(true)
   })
 
   it('GET /api/status returns JSON with a status field', async () => {
@@ -371,9 +388,8 @@ describe('createServer', () => {
     expect(JSON.parse(body)).toEqual({ ok: true })
     expect(received).toHaveLength(1)
     expect(JSON.parse(received[0]!)).toMatchObject({
-      action: 'show_promo',
-      title: 'Happy Hour',
-      description: 'Beer R$5',
+      kind: 'signage',
+      event: { action: 'show_promo', title: 'Happy Hour', description: 'Beer R$5' },
     })
 
     wsClient.close()
@@ -432,5 +448,168 @@ describe('createServer', () => {
 
     expect(statusCode).toBe(200)
     expect(JSON.parse(body)).toEqual({ ok: true })
+  })
+
+  // --- TV registry (Task 5) ---
+
+  it('GET /api/tvs retorna a lista do tvStore', async () => {
+    vi.mocked(tvStore.list).mockReturnValue([
+      { id: 'tv-1', name: 'Balcão', online: true, live: true, lastSeen: 123 },
+    ])
+
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpGet(`http://127.0.0.1:${port}/api/tvs`)
+
+    expect(statusCode).toBe(200)
+    expect(JSON.parse(body)).toEqual([
+      { id: 'tv-1', name: 'Balcão', online: true, live: true, lastSeen: 123 },
+    ])
+  })
+
+  it('POST /api/tv/:id/live com id válido chama tvStore.setLive e retorna 200', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpPost(
+      `http://127.0.0.1:${port}/api/tv/tv-1/live`,
+      JSON.stringify({ live: false }),
+    )
+
+    expect(statusCode).toBe(200)
+    expect(JSON.parse(body)).toEqual({ ok: true })
+    expect(tvStore.setLive).toHaveBeenCalledWith('tv-1', false)
+  })
+
+  it('POST /api/tv/:id/live com id inválido (fora de [a-zA-Z0-9-]) retorna 400', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    // '!' não é permitido por TV_ID_RE — continua um único segmento de path,
+    // então testa a validação do regex e não a normalização de path do URL.
+    const { statusCode } = await httpPost(
+      `http://127.0.0.1:${port}/api/tv/tv!1/live`,
+      JSON.stringify({ live: true }),
+    )
+
+    expect(statusCode).toBe(400)
+  })
+
+  it('POST /api/tv/:id/live com TV offline retorna 404', async () => {
+    vi.mocked(tvStore.setLive).mockReturnValue(false)
+
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode } = await httpPost(
+      `http://127.0.0.1:${port}/api/tv/tv-desconhecida/live`,
+      JSON.stringify({ live: true }),
+    )
+
+    expect(statusCode).toBe(404)
+  })
+
+  it('POST /api/tv/:id/live com corpo inválido retorna 400', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode } = await httpPost(
+      `http://127.0.0.1:${port}/api/tv/tv-1/live`,
+      JSON.stringify({ live: 'not-a-boolean' }),
+    )
+
+    expect(statusCode).toBe(400)
+  })
+
+  // --- /control ClientMessage handling (Task 5) ---
+
+  it('WS /control: register chama tvStore.register', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { WebSocket: WS } = await import('ws')
+    const wsClient = new WS(`ws://127.0.0.1:${port}/control`)
+    await new Promise<void>((resolve) => wsClient.on('open', resolve))
+
+    wsClient.send(JSON.stringify({ kind: 'register', id: 'tv-1', name: 'Balcão' }))
+    await new Promise<void>((resolve) => setTimeout(resolve, 50))
+
+    expect(tvStore.register).toHaveBeenCalledWith('tv-1', 'Balcão', expect.anything())
+    wsClient.close()
+  })
+
+  it('WS /control: heartbeat chama tvStore.heartbeat', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { WebSocket: WS } = await import('ws')
+    const wsClient = new WS(`ws://127.0.0.1:${port}/control`)
+    await new Promise<void>((resolve) => wsClient.on('open', resolve))
+
+    wsClient.send(JSON.stringify({ kind: 'heartbeat', id: 'tv-1' }))
+    await new Promise<void>((resolve) => setTimeout(resolve, 50))
+
+    expect(tvStore.heartbeat).toHaveBeenCalledWith('tv-1')
+    wsClient.close()
+  })
+
+  it('WS /control: clock:ping responde clock:pong com o mesmo t0', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { WebSocket: WS } = await import('ws')
+    const wsClient = new WS(`ws://127.0.0.1:${port}/control`)
+    await new Promise<void>((resolve) => wsClient.on('open', resolve))
+
+    const received: string[] = []
+    wsClient.on('message', (data) => received.push(data.toString()))
+    wsClient.send(JSON.stringify({ kind: 'clock:ping', t0: 42 }))
+    await new Promise<void>((resolve) => setTimeout(resolve, 50))
+
+    expect(received).toHaveLength(1)
+    const pong = JSON.parse(received[0]!) as { kind: string; t0: number; server: number }
+    expect(pong).toMatchObject({ kind: 'clock:pong', t0: 42 })
+    expect(pong.server).toBeGreaterThan(0)
+    wsClient.close()
+  })
+
+  it('WS /control: panel:subscribe recebe state imediatamente', async () => {
+    vi.mocked(tvStore.list).mockReturnValue([
+      { id: 'tv-1', name: 'Balcão', online: true, live: true, lastSeen: 1 },
+    ])
+    vi.mocked(ffmpegManager.status).mockReturnValue('streaming')
+
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { WebSocket: WS } = await import('ws')
+    const wsClient = new WS(`ws://127.0.0.1:${port}/control`)
+    await new Promise<void>((resolve) => wsClient.on('open', resolve))
+
+    const received: string[] = []
+    wsClient.on('message', (data) => received.push(data.toString()))
+    wsClient.send(JSON.stringify({ kind: 'panel:subscribe' }))
+    await new Promise<void>((resolve) => setTimeout(resolve, 50))
+
+    expect(received).toHaveLength(1)
+    const state = JSON.parse(received[0]!) as {
+      kind: string
+      tvs: unknown[]
+      stream: { status: string }
+    }
+    expect(state.kind).toBe('state')
+    expect(state.tvs).toEqual([{ id: 'tv-1', name: 'Balcão', online: true, live: true, lastSeen: 1 }])
+    expect(state.stream.status).toBe('streaming')
+    wsClient.close()
   })
 })

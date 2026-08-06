@@ -24,12 +24,18 @@
   $: headline = promo ? promo.title.replace(EMOJI_RE, '').trim() : ''
   $: tickerText = promo ? promo.description : ''
 
+  // Mensagem embrulhada do protocolo /control (packages/shared ServerMessage) —
+  // a reescrita completa do cliente WS vem na Task 6; por ora só desembrulha.
+  type ServerSignageMessage = { kind: 'signage'; event: SignageEvent }
+
   onMount(() => {
     const host = window.location.hostname
     const wsUrl = `ws://${host}:8080/control`
     client = createWsClient(wsUrl, (data) => {
       try {
-        const event = JSON.parse(data as string) as SignageEvent
+        const msg = JSON.parse(data as string) as Partial<ServerSignageMessage>
+        if (msg.kind !== 'signage' || !msg.event) return
+        const event = msg.event
         if (event.action === 'show_promo') {
           promo = event
         } else if (event.action === 'clear') {

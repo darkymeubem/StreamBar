@@ -15,4 +15,5 @@ server/--Frag*
 
 # Estado persistido das TVs (gerado em runtime)
 server/data/
+packages/agent-core/data/
 .superpowers/sdd/

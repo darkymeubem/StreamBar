@@ -3,10 +3,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer, WebSocket } from 'ws'
-import type { SignageEvent, Source } from '../types/index.js'
+import type { ClientMessage, ServerMessage, SignageEvent, Source, StreamState } from '../types/index.js'
 import { broadcaster } from '../ffmpeg/broadcaster.js'
 import { ffmpegManager } from '../ffmpeg/manager.js'
 import { hlsDir } from '../hls/output.js'
+import { tvStore } from '../tv/store.js'
+
+const TV_ID_RE = /^[a-zA-Z0-9-]{1,64}$/
+const SWEEP_INTERVAL_MS = 5_000
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -65,6 +69,7 @@ export interface AgentCoreServer {
 export function createServer(port: number): AgentCoreServer {
   const streamClients = new Set<WebSocket>()
   const controlClients = new Set<WebSocket>()
+  const panelClients = new Set<WebSocket>()
 
   // Resolve public dir relative to this file's location at runtime
   // In dist/ the structure is: dist/ws/server.js → public/ is at dist/../public
@@ -228,6 +233,58 @@ export function createServer(port: number): AgentCoreServer {
         return
       }
 
+      // --- TV registry ---
+      if (url === '/api/tvs' && method === 'GET') {
+        res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+        res.end(JSON.stringify(tvStore.list()))
+        return
+      }
+
+      const tvLiveMatch = /^\/api\/tv\/([^/]+)\/live$/.exec(url.split('?')[0] ?? '')
+      if (tvLiveMatch && method === 'POST') {
+        const tvId = tvLiveMatch[1] ?? ''
+        if (!TV_ID_RE.test(tvId)) {
+          res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ error: 'invalid TV id' }))
+          return
+        }
+        readBody(req)
+          .then((raw) => {
+            let parsed: unknown
+            try {
+              parsed = JSON.parse(raw)
+            } catch {
+              res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'Invalid JSON' }))
+              return
+            }
+            if (
+              typeof parsed !== 'object' ||
+              parsed === null ||
+              typeof (parsed as Record<string, unknown>)['live'] !== 'boolean'
+            ) {
+              res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'live must be a boolean' }))
+              return
+            }
+            const { live } = parsed as { live: boolean }
+            const ok = tvStore.setLive(tvId, live)
+            if (!ok) {
+              res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'TV not found or offline' }))
+              return
+            }
+            broadcastState()
+            res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ ok: true }))
+          })
+          .catch(() => {
+            res.writeHead(500, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'Internal server error' }))
+          })
+        return
+      }
+
       // --- HLS segments/playlist ---
       if (url.startsWith('/hls/') && method === 'GET') {
         const name = decodeURIComponent(url.slice('/hls/'.length).split('?')[0] ?? '')
@@ -324,10 +381,34 @@ export function createServer(port: number): AgentCoreServer {
       if (url === '/control') {
         wss.handleUpgrade(req, socket, head, (ws) => {
           controlClients.add(ws)
-          ws.on('close', () => controlClients.delete(ws))
+          ws.on('close', () => {
+            controlClients.delete(ws)
+            panelClients.delete(ws)
+          })
           ws.on('error', () => {
             ws.terminate()
             controlClients.delete(ws)
+            panelClients.delete(ws)
+          })
+          ws.on('message', (raw: Buffer) => {
+            let msg: ClientMessage
+            try {
+              msg = JSON.parse(raw.toString()) as ClientMessage
+            } catch {
+              return
+            }
+            if (msg.kind === 'register') {
+              tvStore.register(msg.id, msg.name, ws)
+              broadcastState()
+            } else if (msg.kind === 'heartbeat') {
+              tvStore.heartbeat(msg.id)
+            } else if (msg.kind === 'clock:ping') {
+              const pong: ServerMessage = { kind: 'clock:pong', t0: msg.t0, server: Date.now() }
+              ws.send(JSON.stringify(pong))
+            } else if (msg.kind === 'panel:subscribe') {
+              panelClients.add(ws)
+              sendState(ws)
+            }
           })
         })
         return
@@ -338,8 +419,27 @@ export function createServer(port: number): AgentCoreServer {
     },
   )
 
+  function streamState(): StreamState {
+    const src = ffmpegManager.getSource()
+    return {
+      status: ffmpegManager.status(),
+      ...(src !== null ? { source: src } : {}),
+    }
+  }
+
+  function sendState(ws: WebSocket): void {
+    if (ws.readyState !== WebSocket.OPEN) return
+    const msg: ServerMessage = { kind: 'state', tvs: tvStore.list(), stream: streamState() }
+    ws.send(JSON.stringify(msg))
+  }
+
+  function broadcastState(): void {
+    for (const client of panelClients) sendState(client)
+  }
+
   function broadcastControl(event: SignageEvent): void {
-    const payload = JSON.stringify(event)
+    const msg: ServerMessage = { kind: 'signage', event }
+    const payload = JSON.stringify(msg)
     for (const client of controlClients) {
       if (client.readyState === WebSocket.OPEN) {
         client.send(payload)
@@ -347,13 +447,22 @@ export function createServer(port: number): AgentCoreServer {
     }
   }
 
+  const onFfmpegStatusChange = (): void => broadcastState()
+  ffmpegManager.on('status-change', onFfmpegStatusChange)
+
+  const sweepInterval = setInterval(() => tvStore.sweep(Date.now()), SWEEP_INTERVAL_MS)
+
   function close(): Promise<void> {
     return new Promise((resolve, reject) => {
+      clearInterval(sweepInterval)
+      ffmpegManager.off('status-change', onFfmpegStatusChange)
+
       // Close all WS clients
       for (const client of streamClients) client.terminate()
       for (const client of controlClients) client.terminate()
       streamClients.clear()
       controlClients.clear()
+      panelClients.clear()
 
       wss.close((err) => {
         if (err) {
