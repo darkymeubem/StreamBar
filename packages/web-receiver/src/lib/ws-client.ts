@@ -1,10 +1,20 @@
 import type { ClientMessage, ServerMessage, SignageEvent } from '@streambar/shared'
+import { estimateOffset, type ClockSample } from './sync.js'
 
 const BACKOFF_INITIAL_MS = 1000
 const BACKOFF_MAX_MS = 10000
 const HEARTBEAT_INTERVAL_MS = 5000
 const ID_KEY = 'streambar-tv-id'
 const NAME_KEY = 'streambar-tv-name'
+
+// Clock pings: telemetria de defasagem entre TVs (não é o que dirige a
+// correção de sincronia — isso vem do hls.js, ver sync.ts). 5 amostras
+// rápidas no boot pra convergir cedo, depois 1 a cada 30s pra acompanhar
+// drift; janela das últimas 8 amostras.
+const CLOCK_BOOT_PINGS = 5
+const CLOCK_BOOT_INTERVAL_MS = 300
+const CLOCK_STEADY_INTERVAL_MS = 30_000
+const CLOCK_SAMPLE_WINDOW = 8
 
 export interface ControlHandlers {
   onOpen?: () => void
@@ -44,10 +54,22 @@ export function connectControl(url: string, handlers: ControlHandlers): ControlH
   let destroyed = false
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null
   let heartbeatTimer: ReturnType<typeof setInterval> | null = null
+  let clockBootTimer: ReturnType<typeof setInterval> | null = null
+  let clockSteadyTimer: ReturnType<typeof setInterval> | null = null
+  let bootPingsSent = 0
+  const clockSamples: ClockSample[] = []
 
   function send(msg: ClientMessage): void {
     if (ws && ws.readyState === WebSocket.OPEN) {
       ws.send(JSON.stringify(msg))
+      // Qualquer register bem-sucedido (automático no open, ou manual via
+      // handle.send quando o operador nomeia com a conexão já aberta —
+      // App.svelte) inicia heartbeat/clock pings a partir daqui, não só do
+      // onopen, senão o registro manual nunca ligaria os dois.
+      if (msg.kind === 'register') {
+        startHeartbeat()
+        startClockPings()
+      }
     }
   }
 
@@ -63,6 +85,38 @@ export function connectControl(url: string, handlers: ControlHandlers): ControlH
     heartbeatTimer = setInterval(() => send({ kind: 'heartbeat', id }), HEARTBEAT_INTERVAL_MS)
   }
 
+  function sendClockPing(): void {
+    send({ kind: 'clock:ping', t0: Date.now() })
+  }
+
+  function stopClockPings(): void {
+    if (clockBootTimer !== null) {
+      clearInterval(clockBootTimer)
+      clockBootTimer = null
+    }
+    if (clockSteadyTimer !== null) {
+      clearInterval(clockSteadyTimer)
+      clockSteadyTimer = null
+    }
+  }
+
+  function startClockPings(): void {
+    stopClockPings()
+    bootPingsSent = 1
+    sendClockPing()
+    clockBootTimer = setInterval(() => {
+      sendClockPing()
+      bootPingsSent++
+      if (bootPingsSent >= CLOCK_BOOT_PINGS) {
+        if (clockBootTimer !== null) {
+          clearInterval(clockBootTimer)
+          clockBootTimer = null
+        }
+        clockSteadyTimer = setInterval(sendClockPing, CLOCK_STEADY_INTERVAL_MS)
+      }
+    }, CLOCK_BOOT_INTERVAL_MS)
+  }
+
   function connect(): void {
     if (destroyed) return
     ws = new WebSocket(url)
@@ -74,8 +128,7 @@ export function connectControl(url: string, handlers: ControlHandlers): ControlH
       // é o chamador (handle.send) assim que o operador digitar o nome.
       const name = localStorage.getItem(NAME_KEY)
       if (name) {
-        send({ kind: 'register', id, name })
-        startHeartbeat()
+        send({ kind: 'register', id, name }) // dispara heartbeat/clock pings via send()
       }
       handlers.onOpen?.()
     }
@@ -92,6 +145,10 @@ export function connectControl(url: string, handlers: ControlHandlers): ControlH
       } else if (msg.kind === 'signage') {
         handlers.onSignage?.(msg.event)
       } else if (msg.kind === 'clock:pong') {
+        clockSamples.push({ t0: msg.t0, server: msg.server, t1: Date.now() })
+        while (clockSamples.length > CLOCK_SAMPLE_WINDOW) clockSamples.shift()
+        // Só telemetria — não dirige a correção (ver comentário no topo do arquivo).
+        console.debug(`[ws-client] offset estimado do relógio: ${estimateOffset(clockSamples).toFixed(0)}ms`)
         handlers.onClockPong?.(msg.t0, msg.server)
       }
       // 'state' é o payload do painel — TVs nunca mandam panel:subscribe,
@@ -101,6 +158,7 @@ export function connectControl(url: string, handlers: ControlHandlers): ControlH
     ws.onclose = () => {
       ws = null
       stopHeartbeat()
+      stopClockPings()
       if (!destroyed) {
         handlers.onClose?.()
         scheduleReconnect()
@@ -125,6 +183,7 @@ export function connectControl(url: string, handlers: ControlHandlers): ControlH
   function close(): void {
     destroyed = true
     stopHeartbeat()
+    stopClockPings()
     if (reconnectTimer !== null) {
       clearTimeout(reconnectTimer)
       reconnectTimer = null
