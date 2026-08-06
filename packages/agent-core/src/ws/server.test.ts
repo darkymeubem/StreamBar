@@ -6,7 +6,6 @@ import { EventEmitter } from 'node:events'
 import { createServer } from './server.js'
 import type { AgentCoreServer } from './server.js'
 import { ffmpegManager } from '../ffmpeg/manager.js'
-import { broadcaster } from '../ffmpeg/broadcaster.js'
 import { hlsDir } from '../hls/output.js'
 import { tvStore } from '../tv/store.js'
 
@@ -20,18 +19,6 @@ vi.mock('../ffmpeg/manager.js', () => {
     getSource: vi.fn().mockReturnValue(null),
   })
   return { ffmpegManager: manager, FFmpegManager: vi.fn() }
-})
-
-// Mock broadcaster so tests don't depend on WebSocket internals
-vi.mock('../ffmpeg/broadcaster.js', () => {
-  const bc = {
-    addClient: vi.fn(),
-    removeClient: vi.fn(),
-    clientCount: 0,
-    write: vi.fn(),
-    pipe: vi.fn(),
-  }
-  return { broadcaster: bc, Broadcaster: vi.fn() }
 })
 
 // Mock tvStore so tests don't touch the real singleton or disk
@@ -129,7 +116,6 @@ describe('createServer', () => {
     vi.mocked(ffmpegManager.getSource).mockReturnValue(null)
     vi.mocked(ffmpegManager.start).mockResolvedValue(undefined)
     vi.mocked(ffmpegManager.stop).mockResolvedValue(undefined)
-    Object.defineProperty(broadcaster, 'clientCount', { get: () => 0, configurable: true })
     vi.mocked(tvStore.list).mockReturnValue([])
     vi.mocked(tvStore.setLive).mockReturnValue(true)
   })
@@ -162,7 +148,14 @@ describe('createServer', () => {
   it('GET /api/status returns full ServerStatus shape', async () => {
     vi.mocked(ffmpegManager.status).mockReturnValue('streaming')
     vi.mocked(ffmpegManager.getSource).mockReturnValue({ type: 'iptv', url: 'udp://239.0.0.1:1234' })
-    Object.defineProperty(broadcaster, 'clientCount', { get: () => 3, configurable: true })
+    // connectedTVs conta só as online — Task 10 trocou a fonte (o fan-out WS legado
+    // do multicast v1, removido) pro tvStore
+    vi.mocked(tvStore.list).mockReturnValue([
+      { id: 'tv-1', name: 'A', online: true, live: true, lastSeen: 1 },
+      { id: 'tv-2', name: 'B', online: true, live: true, lastSeen: 1 },
+      { id: 'tv-3', name: 'C', online: true, live: true, lastSeen: 1 },
+      { id: 'tv-4', name: 'D (offline)', online: false, live: false, lastSeen: 1 },
+    ])
 
     server = createServer(0)
     await waitListening(server)

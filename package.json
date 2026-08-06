@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "concurrently -n agent-core,web-receiver -c magenta,cyan \"pnpm --filter @streambar/agent-core dev\" \"pnpm --filter @streambar/web-receiver dev\"",
     "build": "pnpm --filter @streambar/web-receiver build && pnpm --filter @streambar/agent-core build",
-    "test": "pnpm --filter @streambar/agent-core test"
+    "test": "pnpm --filter @streambar/agent-core test && pnpm --filter @streambar/web-receiver test"
   },
   "devDependencies": {
     "concurrently": "^10.0.3"

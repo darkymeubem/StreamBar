@@ -6,7 +6,6 @@ import { fileURLToPath } from 'node:url'
 import QRCode from 'qrcode'
 import { WebSocketServer, WebSocket } from 'ws'
 import type { ClientMessage, ServerMessage, SignageEvent, Source, StreamState } from '../types/index.js'
-import { broadcaster } from '../ffmpeg/broadcaster.js'
 import { ffmpegManager } from '../ffmpeg/manager.js'
 import { hlsDir } from '../hls/output.js'
 import { tvStore } from '../tv/store.js'
@@ -75,14 +74,12 @@ function readBody(req: http.IncomingMessage): Promise<string> {
 
 export interface AgentCoreServer {
   httpServer: http.Server
-  streamClients: Set<WebSocket>
   controlClients: Set<WebSocket>
   broadcastControl(event: SignageEvent): void
   close(): Promise<void>
 }
 
 export function createServer(port: number): AgentCoreServer {
-  const streamClients = new Set<WebSocket>()
   const controlClients = new Set<WebSocket>()
   const panelClients = new Set<WebSocket>()
 
@@ -123,7 +120,7 @@ export function createServer(port: number): AgentCoreServer {
         const src = ffmpegManager.getSource()
         const statusBody: import('../types/index.js').ServerStatus = {
           status: ffmpegManager.status(),
-          connectedTVs: broadcaster.clientCount,
+          connectedTVs: tvStore.list().filter((tv) => tv.online).length,
           ...(src !== null ? { source: src } : {}),
         }
         res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
@@ -436,21 +433,6 @@ export function createServer(port: number): AgentCoreServer {
     (req: http.IncomingMessage, socket, head: Buffer) => {
       const url = req.url ?? '/'
 
-      if (url === '/stream') {
-        wss.handleUpgrade(req, socket, head, (ws) => {
-          // Broadcaster owns the client set and handles close/error cleanup
-          broadcaster.addClient(ws)
-          // Keep streamClients in sync for /api/status connectedTVs count
-          streamClients.add(ws)
-          ws.on('close', () => streamClients.delete(ws))
-          ws.on('error', () => {
-            ws.terminate()
-            streamClients.delete(ws)
-          })
-        })
-        return
-      }
-
       if (url === '/control') {
         wss.handleUpgrade(req, socket, head, (ws) => {
           controlClients.add(ws)
@@ -531,9 +513,7 @@ export function createServer(port: number): AgentCoreServer {
       ffmpegManager.off('status-change', onFfmpegStatusChange)
 
       // Close all WS clients
-      for (const client of streamClients) client.terminate()
       for (const client of controlClients) client.terminate()
-      streamClients.clear()
       controlClients.clear()
       panelClients.clear()
 
@@ -552,5 +532,5 @@ export function createServer(port: number): AgentCoreServer {
 
   httpServer.listen(port)
 
-  return { httpServer, streamClients, controlClients, broadcastControl, close }
+  return { httpServer, controlClients, broadcastControl, close }
 }
