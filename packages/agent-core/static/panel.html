@@ -53,6 +53,11 @@
   </div>
 </div>
 
+<!-- ── ERRO DE TRANSMISSÃO (RF7) ── -->
+<div id="errorBanner" style="display:none; margin:16px 16px 0 16px; background:#2a0a0a; border:2px solid #4a1414; border-radius:12px; padding:12px 14px; color:#ff6b6b; font-weight:700; font-size:14px;">
+  ⚠️ Erro na transmissão — verifique a fonte ou tente novamente.
+</div>
+
 <!-- ── NOW PLAYING ── -->
 <div style="padding:16px 16px 0 16px;">
   <div class="label">Tocando Agora</div>
@@ -91,6 +96,34 @@
     <button id="btnStop" style="background:#150707; border:2px solid #3a1212; border-radius:9px; padding:10px; cursor:pointer; color:#ff4545; font-size:14px; font-weight:800; letter-spacing:1.5px; text-transform:uppercase; display:flex; align-items:center; justify-content:center; gap:8px;">
       <span style="font-size:18px;">⏹</span> Parar Transmissão
     </button>
+  </div>
+</div>
+
+<!-- ── TVs ── -->
+<div style="padding:16px 16px 0 16px;">
+  <div class="label">TVs</div>
+  <div id="tvGrid" style="display:flex; flex-direction:column; gap:8px;">
+    <div style="color:#444; font-size:13px; padding:8px 0;">Nenhuma TV registrada ainda</div>
+  </div>
+</div>
+
+<!-- ── INSTALAÇÃO ── -->
+<div style="padding:16px 16px 0 16px;">
+  <div class="label">Instalação</div>
+  <div style="background:#161616; border:1px solid #252525; border-radius:16px; padding:16px; display:flex; flex-direction:column; align-items:center; gap:10px;">
+    <img id="qrImg" alt="QR de instalação" style="width:160px; height:160px; border-radius:10px; background:#fff; padding:8px; display:none;" />
+    <div id="tvUrlText" style="font-family:'Barlow Condensed',sans-serif; font-size:16px; font-weight:700; color:#f5c518; word-break:break-all; text-align:center;"></div>
+    <div style="font-size:12px; color:#444; text-align:center; line-height:1.5;">Abra esta URL num navegador em modo kiosk em cada TV, uma única vez.</div>
+  </div>
+</div>
+
+<!-- ── QUALIDADE ── -->
+<div style="padding:16px 16px 0 16px;">
+  <div class="label">Qualidade</div>
+  <div style="display:flex; gap:8px;">
+    <button class="qualityBtn" data-rate="8M" style="flex:1; background:#1c1c1c; border:2px solid #f5c518; border-radius:9px; padding:11px 6px; cursor:pointer; color:#fff; font-size:13px; font-weight:700;">Alta<br><span style="font-size:11px; color:#888;">8 Mbps</span></button>
+    <button class="qualityBtn" data-rate="5M" style="flex:1; background:#1c1c1c; border:2px solid #262626; border-radius:9px; padding:11px 6px; cursor:pointer; color:#fff; font-size:13px; font-weight:700;">Média<br><span style="font-size:11px; color:#888;">5 Mbps</span></button>
+    <button class="qualityBtn" data-rate="3M" style="flex:1; background:#1c1c1c; border:2px solid #262626; border-radius:9px; padding:11px 6px; cursor:pointer; color:#fff; font-size:13px; font-weight:700;">Econômica<br><span style="font-size:11px; color:#888;">3 Mbps</span></button>
   </div>
 </div>
 
@@ -217,6 +250,83 @@ $('btnCustom').onclick = () => {
   if (price) body.price = price;
   api('/api/signage', body).then(() => toast('Promo personalizada enviada'));
 };
+
+// --- TVs (grid ao vivo via WS /control + panel:subscribe) ---
+function renderTvGrid(tvs) {
+  const grid = $('tvGrid');
+  if (!tvs || !tvs.length) {
+    grid.innerHTML = '<div style="color:#444; font-size:13px; padding:8px 0;">Nenhuma TV registrada ainda</div>';
+    return;
+  }
+  grid.innerHTML = '';
+  tvs.forEach((tv) => {
+    const card = document.createElement('div');
+    card.style.cssText = 'background:#161616; border:2px solid #262626; border-radius:12px; padding:12px 14px; display:flex; align-items:center; justify-content:space-between; gap:10px;';
+    const dotColor = tv.online ? '#00e676' : '#555';
+    const btnOn = !!tv.live;
+    card.innerHTML = `
+      <div style="display:flex; align-items:center; gap:9px; min-width:0;">
+        <div style="width:8px; height:8px; border-radius:50%; background:${dotColor}; flex-shrink:0;"></div>
+        <span style="font-weight:700; font-size:15px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${tv.name}</span>
+        ${tv.online ? '' : '<span style="font-size:10px; color:#555; font-weight:700; text-transform:uppercase;">offline</span>'}
+      </div>
+      <button style="flex-shrink:0; background:${btnOn ? '#0a1c0e' : '#1c1c1c'}; border:2px solid ${btnOn ? '#163020' : '#262626'}; border-radius:8px; padding:7px 12px; cursor:pointer; color:${btnOn ? '#00e676' : '#888'}; font-size:12px; font-weight:800; letter-spacing:0.5px; text-transform:uppercase;">
+        ${btnOn ? 'No ar' : 'Descanso'}
+      </button>`;
+    card.querySelector('button').onclick = () => {
+      api('/api/tv/' + encodeURIComponent(tv.id) + '/live', { live: !btnOn })
+        .then(() => toast(tv.name + ': ' + (!btnOn ? 'no ar' : 'descanso')))
+        .catch(() => {});
+    };
+    grid.appendChild(card);
+  });
+}
+
+function renderErrorBanner(stream) {
+  $('errorBanner').style.display = stream && stream.status === 'error' ? 'block' : 'none';
+}
+
+let panelWs;
+function connectPanelWs() {
+  const host = window.location.hostname;
+  panelWs = new WebSocket('ws://' + host + ':8080/control');
+  panelWs.onopen = () => panelWs.send(JSON.stringify({ kind: 'panel:subscribe' }));
+  panelWs.onmessage = (ev) => {
+    let msg;
+    try { msg = JSON.parse(ev.data); } catch { return; }
+    if (msg.kind === 'state') {
+      renderTvGrid(msg.tvs);
+      renderErrorBanner(msg.stream);
+    }
+  };
+  panelWs.onclose = () => setTimeout(connectPanelWs, 2000);
+  panelWs.onerror = () => panelWs.close();
+}
+connectPanelWs();
+
+// --- Instalação (URL + QR) ---
+fetch('/api/setup')
+  .then((r) => r.json())
+  .then(({ tvUrl, qrDataUrl }) => {
+    $('tvUrlText').textContent = tvUrl;
+    $('qrImg').src = qrDataUrl;
+    $('qrImg').style.display = 'block';
+  })
+  .catch(() => { $('tvUrlText').textContent = 'Não foi possível gerar a URL de instalação'; });
+
+// --- Qualidade ---
+document.querySelectorAll('.qualityBtn').forEach((btn) => {
+  btn.onclick = () => {
+    api('/api/config', { maxrate: btn.dataset.rate })
+      .then(() => {
+        toast('Qualidade: ' + btn.dataset.rate);
+        document.querySelectorAll('.qualityBtn').forEach((b) => {
+          b.style.borderColor = b === btn ? '#f5c518' : '#262626';
+        });
+      })
+      .catch(() => {});
+  };
+});
 
 // --- Status polling ---
 const SOURCE_LABELS = { youtube: 'YouTube', iptv: 'IPTV' };

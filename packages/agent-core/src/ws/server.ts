@@ -1,16 +1,31 @@
 import http from 'node:http'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import QRCode from 'qrcode'
 import { WebSocketServer, WebSocket } from 'ws'
 import type { ClientMessage, ServerMessage, SignageEvent, Source, StreamState } from '../types/index.js'
 import { broadcaster } from '../ffmpeg/broadcaster.js'
 import { ffmpegManager } from '../ffmpeg/manager.js'
 import { hlsDir } from '../hls/output.js'
 import { tvStore } from '../tv/store.js'
+import { getMaxrate, setMaxrate, type Maxrate } from '../config.js'
 
 const TV_ID_RE = /^[a-zA-Z0-9-]{1,64}$/
 const SWEEP_INTERVAL_MS = 5_000
+const VALID_MAXRATES: readonly Maxrate[] = ['8M', '5M', '3M']
+
+/** Primeiro IPv4 de rede local não-interna — o que aparece no QR de instalação. */
+function getLanIp(): string {
+  const interfaces = os.networkInterfaces()
+  for (const name of Object.keys(interfaces)) {
+    for (const iface of interfaces[name] ?? []) {
+      if (iface.family === 'IPv4' && !iface.internal) return iface.address
+    }
+  }
+  return '127.0.0.1'
+}
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -97,8 +112,8 @@ export function createServer(port: number): AgentCoreServer {
         return
       }
 
-      // --- Manager control panel ---
-      if ((url === '/panel' || url === '/panel/') && method === 'GET') {
+      // --- Manager control panel (raiz — o receiver das TVs mora em /tv) ---
+      if ((url === '/' || url === '/index.html') && method === 'GET') {
         serveStaticFile(res, panelFile)
         return
       }
@@ -285,6 +300,56 @@ export function createServer(port: number): AgentCoreServer {
         return
       }
 
+      // --- Setup (URL + QR de instalação) ---
+      if (url === '/api/setup' && method === 'GET') {
+        // Porta real do socket, não o argumento de createServer() — os dois
+        // divergem quando port=0 (porta efêmera, ex. nos testes).
+        const addr = httpServer.address()
+        const actualPort = addr && typeof addr !== 'string' ? addr.port : port
+        const tvUrl = `http://${getLanIp()}:${actualPort}/tv`
+        QRCode.toDataURL(tvUrl)
+          .then((qrDataUrl) => {
+            res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ tvUrl, qrDataUrl }))
+          })
+          .catch(() => {
+            res.writeHead(500, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'failed to generate QR code' }))
+          })
+        return
+      }
+
+      // --- Config (teto de bitrate) ---
+      if (url === '/api/config' && method === 'POST') {
+        readBody(req)
+          .then((raw) => {
+            let parsed: unknown
+            try {
+              parsed = JSON.parse(raw)
+            } catch {
+              res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'Invalid JSON' }))
+              return
+            }
+            const maxrate = typeof parsed === 'object' && parsed !== null
+              ? (parsed as Record<string, unknown>)['maxrate']
+              : undefined
+            if (typeof maxrate !== 'string' || !VALID_MAXRATES.includes(maxrate as Maxrate)) {
+              res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'maxrate must be 8M, 5M or 3M' }))
+              return
+            }
+            setMaxrate(maxrate as Maxrate)
+            res.writeHead(200, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ ok: true, maxrate: getMaxrate() }))
+          })
+          .catch(() => {
+            res.writeHead(500, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+            res.end(JSON.stringify({ error: 'Internal server error' }))
+          })
+        return
+      }
+
       // --- HLS segments/playlist ---
       if (url.startsWith('/hls/') && method === 'GET') {
         const name = decodeURIComponent(url.slice('/hls/'.length).split('?')[0] ?? '')
@@ -312,10 +377,16 @@ export function createServer(port: number): AgentCoreServer {
         return
       }
 
-      // --- Static file serving ---
+      // --- Static file serving — receiver das TVs, só sob /tv ---
       if (method !== 'GET') {
         res.writeHead(405, CORS_HEADERS)
         res.end()
+        return
+      }
+
+      if (!(url === '/tv' || url.startsWith('/tv/'))) {
+        res.writeHead(404, { ...CORS_HEADERS, 'Content-Type': 'text/plain' })
+        res.end('Not Found')
         return
       }
 
@@ -330,9 +401,11 @@ export function createServer(port: number): AgentCoreServer {
         return
       }
 
-      // Resolve requested path under publicDir
-      const reqPath = url.split('?')[0] ?? '/'
-      let filePath = path.resolve(publicDir, reqPath === '/' ? 'index.html' : reqPath.slice(1))
+      // Resolve requested path under publicDir, com o prefixo /tv removido
+      // (url é '/tv' ou começa com '/tv/', garantido pelo guard acima)
+      const reqPath = url.split('?')[0] ?? '/tv'
+      const withinTv = reqPath === '/tv' ? '' : reqPath.slice('/tv/'.length)
+      let filePath = path.resolve(publicDir, withinTv === '' ? 'index.html' : withinTv)
 
       // Prevent path traversal
       if (!filePath.startsWith(path.resolve(publicDir))) {

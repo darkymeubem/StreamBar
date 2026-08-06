@@ -192,9 +192,7 @@ describe('createServer', () => {
     expect(parsed).not.toHaveProperty('source')
   })
 
-  it('GET / returns 200 with HTML fallback when public/ does not exist', async () => {
-    const existsSpy = vi.spyOn(fs, 'existsSync').mockReturnValue(false)
-
+  it('GET / serves the manager control panel HTML (painel na raiz — Task 9)', async () => {
     server = createServer(0)
     await waitListening(server)
 
@@ -202,20 +200,32 @@ describe('createServer', () => {
     const { statusCode, body } = await httpGet(`http://127.0.0.1:${port}/`)
 
     expect(statusCode).toBe(200)
+    expect(body).toContain('Painel do Gerente')
+  })
+
+  it('GET /tv returns 200 with HTML fallback when public/ does not exist', async () => {
+    const existsSpy = vi.spyOn(fs, 'existsSync').mockReturnValue(false)
+
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpGet(`http://127.0.0.1:${port}/tv`)
+
+    expect(statusCode).toBe(200)
     expect(body).toContain('Web Receiver not built yet')
 
     existsSpy.mockRestore()
   })
 
-  it('GET /panel serves the manager control panel HTML', async () => {
+  it('GET /rota-desconhecida retorna 404 (nem painel nem /tv)', async () => {
     server = createServer(0)
     await waitListening(server)
 
     const port = getPort(server)
-    const { statusCode, body } = await httpGet(`http://127.0.0.1:${port}/panel`)
+    const { statusCode } = await httpGet(`http://127.0.0.1:${port}/rota-desconhecida`)
 
-    expect(statusCode).toBe(200)
-    expect(body).toContain('Painel do Gerente')
+    expect(statusCode).toBe(404)
   })
 
   // --- /hls/* ---
@@ -611,5 +621,67 @@ describe('createServer', () => {
     expect(state.tvs).toEqual([{ id: 'tv-1', name: 'Balcão', online: true, live: true, lastSeen: 1 }])
     expect(state.stream.status).toBe('streaming')
     wsClient.close()
+  })
+
+  // --- Task 9: painel na raiz, /api/setup, /api/config, /tv ---
+
+  it('GET /api/setup retorna tvUrl com IP LAN e qrDataUrl em data:image/png', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpGet(`http://127.0.0.1:${port}/api/setup`)
+
+    expect(statusCode).toBe(200)
+    const parsed = JSON.parse(body) as { tvUrl: string; qrDataUrl: string }
+    expect(parsed.tvUrl).toMatch(new RegExp(`^http://[\\d.]+:${port}/tv$`))
+    expect(parsed.qrDataUrl.startsWith('data:image/png')).toBe(true)
+  })
+
+  it('POST /api/config com maxrate válido retorna 200 e aplica', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpPost(
+      `http://127.0.0.1:${port}/api/config`,
+      JSON.stringify({ maxrate: '5M' }),
+    )
+
+    expect(statusCode).toBe(200)
+    expect(JSON.parse(body)).toEqual({ ok: true, maxrate: '5M' })
+  })
+
+  it('POST /api/config com maxrate inválido retorna 400', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode } = await httpPost(
+      `http://127.0.0.1:${port}/api/config`,
+      JSON.stringify({ maxrate: '99M' }),
+    )
+
+    expect(statusCode).toBe(400)
+  })
+
+  it('GET /tv/ (com barra) também serve o index.html do receiver', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode } = await httpGet(`http://127.0.0.1:${port}/tv/`)
+
+    expect(statusCode).toBe(200)
+  })
+
+  it('GET /tv/algum-asset-inexistente cai no SPA fallback (200, index.html)', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode } = await httpGet(`http://127.0.0.1:${port}/tv/algum-asset-inexistente.js`)
+
+    expect(statusCode).toBe(200)
   })
 })
