@@ -1,61 +1,45 @@
 # Registro de Estado de Sessão (STATE)
 
+> Este arquivo reflete a V2 (branch `v2`, arquitetura HLS+hls.js). A V1
+> (`main`, multicast+MQTT+mpv) foi abandonada — ver
+> `.specs/features/v2-hls-broadcast/spec.md` para o porquê. O histórico da V1
+> fica preservado no git (`git log main` / commits antigos deste arquivo).
+
 ## Última Modificação
-- **Data:** 10 de Junho de 2026
-- **Último commit:** `a71f41b` (pushed para origin/main)
-- **Status Geral:** Milestones 1–4 + hardening + segurança. **Truncagem do YouTube:** mecanismo de premature-EOF **corrigido** via follow-reader (ffmpeg lê `pipe:0` que bloqueia no EOF enquanto o yt-dlp baixa; não corta mais, independente da causa). **Aberto:** suavidade sob SABR throttling (download ~1x → possível micro-buffering) — ver seção abaixo.
+- **Data:** 05 de Agosto de 2026
+- **Branch:** `v2`
+- **Status Geral:** Executando o plano `.specs/features/v2-hls-broadcast/tasks.md` (12 tasks). **Tasks 1–8 concluídas e commitadas**, Tasks 9–12 pendentes.
 
-## Verificação atual (08/06/2026)
-- **Testes server (Vitest):** 13/13 ✅ — watchdog FFmpeg + validação de ID de rota.
-- **Testes tv-agent (pytest):** 12/12 ✅ — guard mpv, handle_command.
-- **Typecheck:** `tsc --noEmit` limpo em `server/` e `client/` ✅.
-- **Ressalva:** todos os testes são unitários com `child_process`/`subprocess` mockados. O pipeline de vídeo real, multicast e rede Wi-Fi ainda **não** foram exercitados por teste automatizado.
+## Onde retomar
 
-## Marcos Concluídos
-- [x] Documento de Arquitetura de Alto Nível consolidado no `CLAUDE.md`.
-- [x] Comandos CLI do FFmpeg, yt-dlp e mpv validados manualmente em laboratório via conexões TCP e UDP.
-- [x] Definição da topologia de hardware e infraestrutura de rede (Roteador TP-Link EAP225 com AP Isolation desabilitado).
-- [x] Specs SDD: `core-pipeline`, `tv-control`, `comm-bus`, `tv-individual-control`, `reliability-fixes`; codebase (`STACK.md`, `ARCHITECTURE.md`, `CONVENTIONS.md`).
-- [x] **Milestone 1 — Core Stream Pipeline:** Express + TypeScript, `FFmpegService` (Singleton), rotas `POST /api/source`, `POST /api/stop`, `GET /api/status`. Teste com YouTube real: 16/16 (100%).
-- [x] **Milestone 2 — Comm Bus (MQTT + Socket.io):** `TelemetryBus`, `TVStateStore` (watchdog 15s), `MqttService`, `SocketService`, `GET /api/tvs`. Integração: 8/8 (100%). Mosquitto via winget.
-- [x] **Milestone 3 — Dashboard PWA (React + Vite + Tailwind):** grid de TVs reativo via Socket.io, busca YouTube com thumbnail/título, persistência de canais favoritos, banner "Ao Vivo" com botão Parar, abas Início/Canais.
-- [x] **Milestone 4 — TV Agent (Python):** `agent.py` com paho-mqtt assinando `tv/{id}/command`, gerência remota do mpv (start/stop), watchdog do player. Mock-agent para Windows (publica MQTT sem Python/socket Unix).
-- [x] **Controle individual por TV:** `POST /api/tv/:id/start` e `/stop`, broadcast de start a todas as TVs ao iniciar stream global, botões parar/ligar por card no `TVCard`.
-- [x] **Hardening de confiabilidade (`reliability-fixes`):** watchdog FFmpeg com restart por detecção de signal (SIGTERM = manual, null = crash; máx 3 tentativas, backoff 3s), guard contra mpv duplicado (`pkill/pgrep --exact`), QoS 1 nos comandos MQTT, validação de formato do `:id`, banner `stream:error` na UI, feedback de erro nos botões e no save de canal, `yt-dlp -U` automático no startup, fragmentos yt-dlp em tmpdir.
-- [x] **Segurança:** auth via Bearer token na API, auth no MQTT, log de erro do yt-dlp.
+Seguir `tasks.md` a partir da **Task 9** (painel na raiz com grid de TVs). O plano já está escrito passo a passo em TDD — não precisa replanejar, só executar.
 
-## EM ANDAMENTO — Truncagem de vídeos longos do YouTube (retomar aqui em 11/06)
+## Verificação atual (05/08/2026)
+- **Testes agent-core (Vitest):** 55/55 ✅ (`pnpm -F @streambar/agent-core test`).
+- **Testes web-receiver (Vitest):** 14/14 ✅ (`pnpm -F @streambar/web-receiver test`).
+- **Typecheck:** `tsc --noEmit` limpo em `agent-core` e `web-receiver`; `svelte-check` limpo (0 erros) nos `.svelte`.
+- **Build:** `vite build` do web-receiver ok (gera `agent-core/public/`).
+- **Ambiente:** `pnpm` não vinha instalado nesta máquina (corepack falha por verificação de assinatura — usei `npm install -g pnpm@9 --force`). `pnpm-lock.yaml` na raiz é a fonte de verdade do monorepo.
 
-**Sintoma:** vídeo de 35 min trunca em ~6-7 min. Roda liso até morrer, aí "não carrega mais".
+## Marcos concluídos (v2-hls-broadcast)
+- [x] **Task 1 — Saída HLS no pipeline:** `buildHlsOutputArgs('copy'|'transcode')`, maxrate configurável. **Achado real** (validando com ffmpeg de verdade, não só o array de args): faltava `-pix_fmt yuv420p` (fontes 4:2:2/4:4:4 quebram o profile `high`) e `-force_key_frames`/`-sc_threshold 0` (sem isso os segmentos saíam do tamanho do GOP, ~8s, não os 2s configurados — quebraria a sincronia da Task 7).
+- [x] **Task 2 — Rota `/hls/*`:** playlist com `no-store`, segmentos com `no-cache`, bloqueio de path traversal.
+- [x] **Task 3 — Receiver com hls.js:** troca mpegts.js/MSE manual por hls.js. **CHECKPOINT DE CAMPO (bloqueante da spec) ainda pendente** — precisa de uma TV box Android real com kiosk browser; nunca executado (sem hardware disponível nas sessões até agora). É o maior risco do projeto.
+- [x] **Task 4 — `@streambar/shared`:** protocolo WS tipado (`Source`, `TvInfo`, `ClientMessage`, `ServerMessage`, etc.).
+- [x] **Task 5 — `TvStore`:** registro/heartbeat/controle individual por TV, `POST /api/tv/:id/live`, `GET /api/tvs`.
+- [x] **Task 6 — Telas do receiver:** pairing/idle/live/reconnecting + `ws-client.ts` reescrito com reconexão exponencial e heartbeat.
+- [x] **Task 7 — Sincronia:** `estimateOffset`/`decideAdjustment` (telemetria) + loop de correção via `hls.liveSyncPosition` no VideoPlayer + detector de playlist estagnada. Validação real com 2+ TVs lado a lado (critério de sucesso nº 3) ainda pendente — precisa de hardware.
+- [x] **Task 8 — YouTube download acompanhado:** fim do `--get-url`. **Bug real sério encontrado e corrigido** validando com yt-dlp+ffmpeg de verdade: o follow-reader esperava um evento `'read'` que não existe no Node — a leitura travava assim que batia backpressure (chunks de 256KB > highWaterMark de 16KB), ou seja, praticamente todo vídeo real travaria no meio. Corrigido com o hook `read()` real do `Readable`. Validado ponta a ponta com um vídeo real do YouTube (19s) — `ffmpeg exit 0`, todos os frames, playlist fechada corretamente. **Vídeo de 35+ min (critério de sucesso nº 2) ainda não testado** — fica pra Task 12.
 
-**Já feito nesta sessão (commits na main, pushed):**
-- `8e7b1ac` — fix(mosquitto): `listener 0.0.0.0` no dev (TVs remotas conectam).
-- `a71f41b` — feat(ffmpeg): YouTube via **download-para-arquivo + head-start** em vez de pipe `yt-dlp | ffmpeg`. yt-dlp baixa pra `<tmpdir>/streambar-yt-*.mp4` (`--no-part`), FFmpeg lê o arquivo com `-re` após `YT_HEAD_START_BYTES` (8MB). yt-dlp encerrar não mata o FFmpeg. IPTV inalterado. Spec local: `.specs/features/youtube-buffer-stream/`. Testes 14/14, typecheck ok.
+## Riscos / dívida em aberto (tudo precisa de hardware real, nenhuma sessão até agora teve acesso)
+1. **Checkpoint de campo da Task 3** — hls.js numa TV box Android real via kiosk browser. Bloqueante por design do plano: se falhar aqui, é preciso voltar ao design.
+2. **Sincronia entre TVs reais** (Task 7, critério nº 3) — só validado localmente via unit tests da lógica pura.
+3. **YouTube 35+ min** (Task 8, critério nº 2) — só validado com vídeo curto (19s); o mecanismo que causava truncagem na V1 foi eliminado pela troca de arquitetura + o bug de backpressure corrigido, mas falta a validação formal de duração longa.
+4. **`StreamBar.exe`** (Task 11) — empacotamento ainda não implementado.
+5. **Homologação completa** (Task 12) — checklist de campo nunca executado nesta arquitetura.
 
-**Resultado do teste real (10/06):** ainda truncou (~6 min). O download-para-arquivo **não** decoplou como esperado.
-
-**Hipótese (forte): SABR throttling.** O teste manual `yt-dlp` sem `--js-runtimes` pegou formato 18 (360p) e baixou full-speed (8 MiB/s, vídeo inteiro). O servidor usa `--js-runtimes node` → pega 1080p60 (confirmado no mpv) → YouTube entrega via SABR throttled a ~1x. Se o download vem a ~1x, o FFmpeg (lendo a 1x com `-re`) alcança o fim do arquivo → EOF → morria (premature-EOF).
-
-**CORREÇÃO APLICADA (13/06): follow-reader.** O ffmpeg passou de `-i <arquivo>` para `-i pipe:0` alimentado por um leitor "tail -f" nativo em Node (`startFollowReader` em `ffmpeg.ts`). No EOF do arquivo, o reader **espera** mais bytes enquanto o yt-dlp vive, em vez de deixar o ffmpeg ver EOF e encerrar. Resultado: **não trunca mais, independente de SABR/velocidade**. Testes 15/15, typecheck ok. Spec/design: `.specs/features/youtube-buffer-stream/` (R8).
-
-**AINDA ABERTO — suavidade sob SABR (validar em campo):**
-- Se o download vier a ~1x (SABR no 1080p60), o follow-reader troca "cortar" por "micro-buffering": o playhead alcança o tail e o ffmpeg espera. Não corta, mas pode engasgar.
-- Fix de **velocidade** (decoplar de novo) continua sendo o formato progressivo, mas é espinhoso: `22` (720p) hoje quase sempre indisponível, `18` é 360p (baixo p/ TV), e DASH exige merge (excluído — quebra leitura progressiva). Decisão de produto pendente (qualidade × confiabilidade).
-- **Confirmar com log real:** rodar um vídeo longo e ver se dá micro-buffering (→ atacar formato/bitrate) ou se roda liso (→ encerrado).
-- **Issue relacionado:** `Too many packets in the demuxer packet queues` (1080p60 alto bitrate vs `--demuxer-max-bytes=500K`). Mitigável com teto de bitrate no servidor (`-maxrate`/`-bufsize`) sem mexer no buffer obrigatório do mpv.
-
-**Issue secundário (separado):** `Too many packets in the demuxer packet queues` — 1080p60 alto bitrate vs `--demuxer-max-bytes=500K` obrigatório. Causa buffering/micro-engasgo, não truncagem. Resolvido pelo mesmo fix de formato (720p) e/ou teto de bitrate (`-maxrate`/`-bufsize`).
-
-## Bloqueios / Impedimentos Atuais
-- Nenhum bloqueio técnico.
-
-## Riscos / Dívida em Aberto
-- **Homologação de campo nunca executada** — falta o stress-test de 24h contínuas previsto no M4.
-- **Riscos externos sem cobertura de teste:** quebras frequentes do yt-dlp, dependência de config de roteador para multicast, `--demuxer-max-bytes`. Só falham em ambiente real.
-- Telemetria do ambiente real (frames, perda de pacotes) ainda não observada em produção.
-
-## Próximos Passos Imediatos
-1. **Truncagem do YouTube: corrigida** (follow-reader). Validar em campo com vídeo longo se há micro-buffering sob SABR; se houver, decidir o tradeoff de formato/bitrate.
-2. Stress-test de campo (24h contínuas) com TVs reais e telemetria observada.
-3. Escrever unidades systemd (`tv-player.service`, `tv-agent.service`) com restart imediato e validar boot/recuperação.
-4. Validar multicast real com AP Isolation OFF no EAP225.
+## Próximos passos imediatos
+1. Task 9 — painel na raiz (`/`) com grid de TVs, QR de instalação, seletor de qualidade.
+2. Task 10 — remover código legado (`broadcaster.ts`, MSE manual, `packages/tauri-agent` inteiro — a direção WS+MSE+Tauri já foi substituída pela HLS).
+3. Task 11 — empacotar `StreamBar.exe` (launcher + pkg).
+4. Task 12 — homologação de campo (requer PC + pelo menos 2 TV boxes Android reais).

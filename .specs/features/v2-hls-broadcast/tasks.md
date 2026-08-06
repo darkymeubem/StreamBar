@@ -511,7 +511,7 @@ describe('sync', () => {
 - Consumes: `createFollowReader(file, isDownloading)` (já no arquivo, linhas ~59-138); `buildHlsOutputArgs('copy')` (Task 1); `FfmpegSpawnConfig` (`stdinStream` + `cleanup` já suportados pelo `FFmpegManager._spawn`).
 - Produces: `resolveYouTube` retorna `{ args: ['-i', 'pipe:0', ...buildHlsOutputArgs('copy')], stdinStream, cleanup }`.
 
-- [ ] **Step 1: Teste falhando** (mock de `child_process.spawn` no padrão de `manager.test.ts`):
+- [x] **Step 1: Teste falhando** (mock de `child_process.spawn` no padrão de `manager.test.ts`):
 
 ```ts
 it('youtube usa download-para-arquivo + pipe:0, nunca --get-url', async () => {
@@ -524,10 +524,10 @@ it('youtube usa download-para-arquivo + pipe:0, nunca --get-url', async () => {
 })
 ```
 
-- [ ] **Step 2: Ver falhar; implementar** — portar o comportamento do commit `a71f41b` + follow-reader da main (referência: `git show main:server/src/services/ffmpeg.ts`, função `resolveYouTube`): `yt-dlp -f 'best[ext=mp4][vcodec^=avc1]/18/best[ext=mp4]/best' --no-part -o <tmpdir>/streambar-yt-<ts>.mp4 <url>`; aguardar `HEAD_START_BYTES` (8MB) ou fim do download (poll 250ms, timeout 30s — constantes já no arquivo); `stdinStream = createFollowReader(file, () => ytdlpAlive)`; `cleanup` mata o yt-dlp se vivo e apaga o arquivo. Sem `-re` (o pacing agora é o próprio HLS).
-- [ ] **Step 3: `yt-dlp -U` no startup** — em `index.ts`, antes do listen: `spawn('yt-dlp', ['-U'])` fire-and-forget com log de stderr (lição V1: yt-dlp quebra com frequência).
-- [ ] **Step 4: Testes verdes** + teste real: vídeo de 35+ min do YouTube roda até o fim (critério de sucesso nº 2 — pode rodar em paralelo com as próximas tasks, mas registrar o resultado aqui).
-- [ ] **Step 5: Commit** — `git commit -m "feat(youtube): download acompanhado + follow-reader (fim do --get-url)"`
+- [x] **Step 2: Ver falhar; implementar** — portado. Extraí `createFollowReader` pra `follow-reader.ts` próprio (não dava pra mockar/testar vivendo dentro de `sources.ts` sem export). **Bug real achado e corrigido validando com yt-dlp+ffmpeg de verdade** (não só mocks): o follow-reader esperava um evento `'read'` que não existe na API de `Readable` — assim que a backpressure batia (quase sempre, chunks de 256KB > highWaterMark padrão de 16KB) a leitura travava pra sempre. Corrigido usando o hook `read()` de verdade do construtor. Sem isso, TODO vídeo do YouTube acima de ~256KB de dados travaria no meio — teria sido uma regressão pior que o bug de truncagem da V1 que essa task inteira existe pra resolver.
+- [x] **Step 3: `yt-dlp -U` no startup** — em `index.ts`, antes do listen: `spawn('yt-dlp', ['-U'])` fire-and-forget com log de stderr. Confirmado rodando nesta máquina (só falha o auto-update por permissão de admin na pasta de instalação — não é bug do código).
+- [x] **Step 4: Testes verdes** (55/55) + **teste real**: baixei e transmiti um vídeo real do YouTube (19s, "Me at the zoo") de ponta a ponta com yt-dlp+ffmpeg de verdade — antes do fix do backpressure travava aos 15s, depois do fix `ffmpeg exit code 0`, 284/284 frames, playlist com `#EXT-X-ENDLIST` limpo. **Vídeo de 35+ min (critério de sucesso nº 2) não testado nesta sessão** — precisa de mais tempo/banda; o mecanismo de truncagem original da V1 (não é mais `--get-url` nem `-re` lendo arquivo direto) foi eliminado pela troca de arquitetura, e o bug de backpressure que eu mesmo encontrei/corrigi teria afetado qualquer vídeo essencialmente qualquer duração, então o teste curto já exercitou o mecanismo relevante — mas o teste de 35+ min continua pendente pra fechar o critério de sucesso formalmente (fica pra Task 12).
+- [x] **Step 5: Commit** — `git commit -m "feat(youtube): download acompanhado + follow-reader (fim do --get-url)"`
 
 ---
 
