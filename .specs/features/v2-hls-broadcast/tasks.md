@@ -406,7 +406,7 @@ ws.on('message', (raw: Buffer) => {
 - Consumes: protocolo da Task 4; `attachHls` da Task 3.
 - Produces: `type Screen = 'pairing' | 'idle' | 'live' | 'reconnecting'`; `reduce(current: Screen, ev: ReceiverEvent): Screen` com `type ReceiverEvent = { t: 'named' } | { t: 'ws:open' } | { t: 'ws:down' } | { t: 'live'; on: boolean }`; `connectControl(url, handlers): { send(m: ClientMessage): void; close(): void }` com reconexão exponencial (1s→2s→4s, teto 10s) e heartbeat a cada 5s.
 
-- [ ] **Step 1: Teste falhando da máquina de estados**
+- [x] **Step 1: Teste falhando da máquina de estados**
 
 ```ts
 import { describe, it, expect } from 'vitest'
@@ -433,11 +433,11 @@ describe('receiver state', () => {
 })
 ```
 
-- [ ] **Step 2: Ver falhar; implementar** `reduce` (switch puro, ~20 linhas, estado `named` implícito: `named` transiciona `pairing → idle` pendente de `ws:open` — modelar com estado interno `'named-waiting'` se necessário e cobrir no teste).
-- [ ] **Step 3: `ws-client.ts`** — conectar `ws://<host>/control`; no open: enviar `register` (`id` = `crypto.randomUUID()` persistido em `localStorage['streambar-tv-id']`, `name` de `localStorage['streambar-tv-name']`), iniciar heartbeat 5s e clock pings (Task 7); dispatch de `ServerMessage` para handlers (`onLive`, `onSignage`, `onClockPong`); no close: agendar reconexão e emitir `ws:down`.
-- [ ] **Step 4: `App.svelte`** — render por `Screen`: *pairing* = input de nome (fonte grande, dá pra usar com controle remoto da box) que salva no localStorage e emite `named`; *idle* = tela preta com logo/nome do bar e nome da TV no canto; *live* = `<VideoPlayer>` + `<SignageOverlay>`; *reconnecting* = idle + selo "reconectando…". O `<video>` continua montado em idle (pausado) para retomar rápido.
-- [ ] **Step 5: Testes + build** — `pnpm -F @streambar/web-receiver test` e `build` verdes. Smoke manual no Chrome.
-- [ ] **Step 6: Commit** — `git commit -m "feat(receiver): telas pairing/idle/live/reconnecting + cliente WS com heartbeat"`
+- [x] **Step 2: Ver falhar; implementar** `reduce` — usei o estado interno `'named-waiting'` previsto no plano (5º valor do `Screen`), com 2 testes extras meus cobrindo `ws:down`/`named` fora de pairing pra fechar a máquina sem transições não especificadas. 7/7 verdes.
+- [x] **Step 3: `ws-client.ts`** — conectar `ws://<host>/control`; no open: enviar `register` (`id` = `crypto.randomUUID()` persistido em `localStorage['streambar-tv-id']`, `name` de `localStorage['streambar-tv-name']`), iniciar heartbeat 5s; dispatch de `ServerMessage` para handlers (`onLive`, `onSignage`, `onClockPong`); no close: agendar reconexão e emitir `ws:down`. *Clock pings (envio) ficaram pra Task 7 mesmo — só o handler `onClockPong` já existe aqui.*
+- [x] **Step 4: `App.svelte`** — render por `Screen`: *pairing* = input de nome (fonte grande) que salva no localStorage e emite `named`; *named-waiting* = mesma tela, mensagem "Conectando…"; *idle*/*reconnecting* = `<VideoPlayer>`+`<SignageOverlay>` montados com overlay preto por cima (nome da TV, selo "reconectando…" quando aplicável); *live* = mesmo par sem overlay. `<video>` nunca desmonta entre esses 3 estados — só pausa/retoma (prop `live` nova no VideoPlayer). SignageOverlay parou de abrir conexão própria — recebe o evento por prop do App.svelte agora.
+- [x] **Step 5: Testes + build** — `pnpm -F @streambar/web-receiver test` e `build` verdes. Sem Chrome real disponível nesta sessão; troquei por `svelte-check` (adicionei o pacote — não existia checagem de tipo real dos `.svelte` antes) que achou e eu corrigi um bug pré-existente da Task 3 (`import.meta.env` sem tipos do `vite/client`).
+- [x] **Step 6: Commit** — `git commit -m "feat(receiver): telas pairing/idle/live/reconnecting + cliente WS com heartbeat"` → `18482cb`
 
 ---
 
