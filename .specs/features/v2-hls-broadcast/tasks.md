@@ -338,7 +338,7 @@ export type ServerMessage =
 - Consumes: tipos da Task 4.
 - Produces: classe `TvStore`: `register(id, name, ws): void`, `heartbeat(id): void`, `list(): TvInfo[]`, `setLive(id, live): boolean` (envia `tv:live` pelo ws da TV; false se offline), `sweep(nowMs): void` (marca offline se `lastSeen` > 15s), persistência de nomes em `data/tvs.json` (load no construtor, save no register). Singleton `tvStore`. REST: `POST /api/tv/:id/live` body `{ "live": boolean }`; `GET /api/tvs` → `TvInfo[]`. Todo evento que muda estado dispara broadcast `{ kind: 'state', ... }` para os sockets que enviaram `panel:subscribe`.
 
-- [ ] **Step 1: Testes falhando**
+- [x] **Step 1: Testes falhando**
 
 ```ts
 // packages/agent-core/src/tv/store.test.ts
@@ -372,9 +372,9 @@ describe('TvStore', () => {
 })
 ```
 
-- [ ] **Step 2: Ver falhar**, **Step 3: Implementar** `TvStore` (Map interna `id → { info: TvInfo; ws: WebSocket | null }`; construtor recebe caminho do snapshot; `fs.readFileSync`/`writeFileSync` com try/catch silencioso; `setInterval(sweep, 5000)` fica FORA da classe, no wiring do server, para a classe ser testável). Singleton: `export const tvStore = new TvStore(path.join(process.cwd(), 'data', 'tvs.json'))`.
+- [x] **Step 2: Ver falhar**, **Step 3: Implementar** `TvStore` (Map interna `id → { info: TvInfo; ws: WebSocket | null }`; construtor recebe caminho do snapshot; `fs.readFileSync`/`writeFileSync` com try/catch silencioso; `setInterval(sweep, 5000)` fica FORA da classe, no wiring do server, para a classe ser testável). Singleton: `export const tvStore = new TvStore(path.join(process.cwd(), 'data', 'tvs.json'))`.
 
-- [ ] **Step 4: Wiring no `/control`** em `server.ts`:
+- [x] **Step 4: Wiring no `/control`** em `server.ts`:
 
 ```ts
 ws.on('message', (raw: Buffer) => {
@@ -390,7 +390,7 @@ ws.on('message', (raw: Buffer) => {
 
 `broadcastState()` monta `{ kind: 'state', tvs: tvStore.list(), stream: { status: ffmpegManager.status(), ...(src ? { source: src } : {}) } }` e envia aos `panelClients`. Chamar também em `ffmpegManager.on('status-change')`. Endpoints REST: `POST /api/tv/:id/live` (validar id `[a-zA-Z0-9-]{1,64}` — lição da V1) e `GET /api/tvs`. `SignageEvent` no `/control` passa a ir embrulhado: `{ kind: 'signage', event }` (atualizar `broadcastControl`).
 
-- [ ] **Step 5: Testes + typecheck** verdes; **Step 6: Commit** — `git commit -m "feat(tv): registro, heartbeat e controle individual por TV"`
+- [x] **Step 5: Testes + typecheck** verdes (45/45; também validado com servidor e WebSocket reais, fora dos mocks); **Step 6: Commit** — `git commit -m "feat(tv): registro, heartbeat e controle individual por TV"`
 
 ---
 
