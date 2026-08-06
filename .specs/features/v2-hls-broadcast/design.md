@@ -19,7 +19,10 @@
 StreamBar.exe  (PC Windows do bar — duplo clique)
    ├─ sobe agent-core na porta 8080
    ├─ abre o browser em http://localhost:8080 (painel)
-   └─ ícone na bandeja: só "Sair"
+   └─ janela de console: título "StreamBar — feche esta janela para parar"
+      (Task 11: bandeja exigiria dependência nativa; console com título e
+      instrução clara cumpre o mesmo papel — parar = fechar a janela —
+      com zero complexidade extra.)
 
 agent-core (Node + TypeScript)
    ├─ HTTP (Express)
@@ -68,10 +71,10 @@ TV Box Android (por TV)
 
 - O painel atual servido em `/panel` passa a ser a raiz. Responsivo (o celular do gerente é o uso principal). Mostra URL/QR de `/tv`, grid de TVs (online/offline, no ar/descanso), busca YouTube, fontes favoritas, controle do overlay, banner de erro do pipeline.
 
-### 5. Empacotamento (`packages/dist/` — novo)
+### 5. Empacotamento (`release/` — Task 11)
 
-- Build: painel + receiver compilados para estáticos embutidos; `agent-core` → `StreamBar.exe`; pasta final = exe + `ffmpeg.exe` + `yt-dlp.exe`.
-- No boot: acha IP da LAN, sobe servidor, abre browser, tray icon. Firewall do Windows: instruir permitir na 1ª execução.
+- Build: painel + receiver compilados para estáticos embutidos; `agent-core` → `StreamBar.exe` (esbuild + `@yao-pkg/pkg`); pasta final = exe + `ffmpeg.exe` + `yt-dlp.exe` + `README.txt`.
+- No boot: acha IP da LAN, sobe servidor, abre browser, janela de console (ver Arquitetura acima — não é tray icon). Firewall do Windows: instruir permitir na 1ª execução.
 
 ## Estrutura de pacotes resultante
 

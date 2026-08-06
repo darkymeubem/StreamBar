@@ -1,6 +1,5 @@
 import http from 'node:http'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import QRCode from 'qrcode'
@@ -10,21 +9,11 @@ import { ffmpegManager } from '../ffmpeg/manager.js'
 import { hlsDir } from '../hls/output.js'
 import { tvStore } from '../tv/store.js'
 import { getMaxrate, setMaxrate, type Maxrate } from '../config.js'
+import { getLanIp } from '../net.js'
 
 const TV_ID_RE = /^[a-zA-Z0-9-]{1,64}$/
 const SWEEP_INTERVAL_MS = 5_000
 const VALID_MAXRATES: readonly Maxrate[] = ['8M', '5M', '3M']
-
-/** Primeiro IPv4 de rede local não-interna — o que aparece no QR de instalação. */
-function getLanIp(): string {
-  const interfaces = os.networkInterfaces()
-  for (const name of Object.keys(interfaces)) {
-    for (const iface of interfaces[name] ?? []) {
-      if (iface.family === 'IPv4' && !iface.internal) return iface.address
-    }
-  }
-  return '127.0.0.1'
-}
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -83,19 +72,16 @@ export function createServer(port: number): AgentCoreServer {
   const controlClients = new Set<WebSocket>()
   const panelClients = new Set<WebSocket>()
 
-  // Resolve public dir relative to this file's location at runtime
-  // In dist/ the structure is: dist/ws/server.js → public/ is at dist/../public
-  // In src/ during dev: src/ws/server.ts → public/ is at packages/agent-core/public/
+  // Resolve public/static dirs relative to this file's location at runtime.
+  // A profundidade muda conforme como o código foi empacotado:
+  //   - dev/tsc:  dist/ws/server.js  (ou src/ws/server.ts)  → 2 níveis até agent-core/
+  //   - pkg/exe:  build/server.cjs   (bundle único do esbuild) → 1 nível até agent-core/
+  //     (process.pkg só existe dentro do binário empacotado — ver launcher/index.ts)
   const __filename = fileURLToPath(import.meta.url)
-  const publicDir = path.resolve(
-    path.dirname(__filename),
-    '../../public',
-  )
+  const upLevels = (process as NodeJS.Process & { pkg?: unknown }).pkg ? '../' : '../../'
+  const publicDir = path.resolve(path.dirname(__filename), upLevels + 'public')
   // Manager control panel — shipped as a static file (not wiped by web-receiver build)
-  const panelFile = path.resolve(
-    path.dirname(__filename),
-    '../../static/panel.html',
-  )
+  const panelFile = path.resolve(path.dirname(__filename), upLevels + 'static/panel.html')
 
   const httpServer = http.createServer(
     (req: http.IncomingMessage, res: http.ServerResponse) => {

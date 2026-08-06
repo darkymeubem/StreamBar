@@ -1,6 +1,8 @@
 node_modules/
 dist/
 packages/agent-core/public/
+packages/agent-core/build/
+packages/agent-core/release/
 *.exe
 .env
 .env.local
