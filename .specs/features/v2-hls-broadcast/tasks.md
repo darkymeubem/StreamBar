@@ -573,7 +573,7 @@ it('youtube usa download-para-arquivo + pipe:0, nunca --get-url', async () => {
 **Interfaces:**
 - Produces: pasta `release/` com `StreamBar.exe` + `README.txt`; o exe: sobe o servidor, abre o browser em `http://localhost:8080`, mantém console aberto com título "StreamBar — feche esta janela para parar".
 
-- [ ] **Step 1: launcher.ts**
+- [x] **Step 1: launcher.ts**
 
 ```ts
 import { exec } from 'node:child_process'
@@ -585,11 +585,11 @@ export function openBrowser(url: string): void {
 }
 ```
 
-Em `index.ts`, após o listening e apenas fora de dev: `process.title = 'StreamBar'`, log da URL do painel e das TVs (via mesmo helper de IP do `/api/setup`), `openBrowser('http://localhost:8080')`.
+Em `index.ts`, após o listening e apenas fora de dev: `process.title` (texto completo "StreamBar — feche esta janela para parar", não só "StreamBar" — bate com o design.md atualizado), log da URL do painel e das TVs, `openBrowser(...)`. Boot movido pra dentro de uma `main()` async (top-level await não é aceito pelo esbuild em saída CJS).
 
-- [ ] **Step 2: build-exe.mjs** — (1) `vite build` do web-receiver → `agent-core/public`; (2) `esbuild src/index.ts --bundle --platform=node --format=cjs --outfile=build/server.cjs` (externals nenhum — `ws` e `qrcode` empacotam); (3) `pkg build/server.cjs --targets node20-win-x64 --output release/StreamBar.exe` com `assets` incluindo `public/**` e `static/panel.html` (config `pkg` no package.json); (4) escrever `release/README.txt`: instruções de colocar `ffmpeg.exe` e `yt-dlp.exe` na mesma pasta (com URLs oficiais de download) e liberar no firewall na 1ª execução. FFmpeg/yt-dlp resolvidos via `PATH` + pasta do exe (prepend `path.dirname(process.execPath)` ao `PATH` no boot quando `process.pkg` existir).
-- [ ] **Step 3: Teste real** — `pnpm -F @streambar/agent-core dist`; copiar `release/` para uma pasta limpa com os dois exes; duplo clique: browser abre no painel, box na rede toca. Matar e reabrir o exe: TVs voltam sozinhas (critério nº 4).
-- [ ] **Step 4: Commit** — `git commit -m "feat(dist): StreamBar.exe único com launcher de browser"`
+- [x] **Step 2: build-exe.mjs** — feito. **Dois ajustes reais sobre a receita do plano, achados rodando de verdade:** (a) `import.meta.url` fica vazio em CJS — precisei de um shim injetado via `define`+`inject` do esbuild; (b) o `pkg` desta versão (`@yao-pkg/pkg` 5.16) não tem flag `--assets` — a config de assets só é lida apontando `--config package.json` (mantive a seção `"pkg"` no package.json, é ela quem é lida).
+- [x] **Step 3: Teste real (parcial)** — `pnpm -F @streambar/agent-core dist` rodou de verdade, gerou `release/StreamBar.exe` (~43MB). Executei o exe de verdade (sem ffmpeg/yt-dlp copiados) e confirmei via curl: `GET /` (painel, 200), `GET /tv` (receiver, 200), `GET /tv/assets/<bundle real>` (200, tamanho bate com o build), `GET /api/status` (200), rota desconhecida (404), logs de boot com IP LAN real. **Não validado:** duplo clique real, box numa TV real tocando, "matar e reabrir → TVs voltam sozinhas" (critério nº 4) — todos exigem hardware que não está disponível nesta sessão. Fica pra Task 12.
+- [x] **Step 4: Commit** — `git commit -m "feat(dist): StreamBar.exe único com launcher de browser"`
 
 ---
 
