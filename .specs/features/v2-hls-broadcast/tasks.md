@@ -557,9 +557,9 @@ it('youtube usa download-para-arquivo + pipe:0, nunca --get-url', async () => {
 - Delete: `packages/agent-core/src/ffmpeg/broadcaster.ts` + `broadcaster.test.ts`; `packages/web-receiver/src/lib/mse-player.ts`; `packages/tauri-agent/` (pacote inteiro)
 - Modify: `packages/agent-core/src/index.ts` (remover import/wiring do broadcaster), `packages/agent-core/src/ws/server.ts` (remover rota WS `/stream` e `streamClients`; `connectedTVs` passa a ser `tvStore.list().filter(t => t.online).length`), `packages/web-receiver/package.json` (garantir que `mpegts.js` saiu)
 
-- [ ] **Step 1: Deletar e desfiar** os pontos acima; `pnpm install` para atualizar o lockfile.
-- [ ] **Step 2: Verificar** — `pnpm -F @streambar/agent-core exec tsc --noEmit`, testes dos dois pacotes, `pnpm -F @streambar/web-receiver build` → tudo verde; `grep -r broadcaster packages/agent-core/src` vazio.
-- [ ] **Step 3: Commit** — `git commit -m "refactor: remove broadcaster WS, MSE manual e tauri-agent (D1/D2)"`
+- [x] **Step 1: Deletar e desfiar** os pontos acima; `pnpm install` para atualizar o lockfile. mse-player.ts já tinha sido removido na Task 3. Também atualizei README.md/CLAUDE.md (ainda descreviam a V1 inteira) e o script `test` do package.json raiz (só rodava agent-core).
+- [x] **Step 2: Verificar** — tudo verde nos dois pacotes (56 + 14 testes, tsc/svelte-check limpos, vite build ok). `grep -r broadcaster packages/agent-core/src` vazio, `packages/tauri-agent/` inexistente.
+- [x] **Step 3: Commit** — `git commit -m "refactor: remove broadcaster WS, MSE manual e tauri-agent (D1/D2)"`
 
 ---
 
