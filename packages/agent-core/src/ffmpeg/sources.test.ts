@@ -167,6 +167,11 @@ describe('resolveScreen (Task 2 — captura de tela + áudio virtual)', () => {
       '-f', 'gdigrab', '-framerate', '30', '-use_wallclock_as_timestamps', '1', '-i', 'desktop',
       '-f', 'dshow', '-use_wallclock_as_timestamps', '1', '-i', 'audio=virtual-audio-capturer',
       '-map', '0:v:0', '-map', '1:a:0',
+      // gdigrab e dshow abrem em instantes diferentes (dshow demora mais) e
+      // dshow entrega áudio em lotes — sem aresample=async, o encoder AAC vê
+      // DTS não-monotônico (achado real: "Non-monotonic DTS"/"Queue input is
+      // backward in time" em toda transmissão de tela).
+      '-af', 'aresample=async=1:min_hard_comp=0.100000:first_pts=0',
     ]))
     expect(cfg.args.join(' ')).not.toContain('"') // spawn() sem shell — nunca aspas literais nos args
     // Nível 5.1 (não o 4.2 padrão do IPTV/arquivo) — desktop composto multi-monitor

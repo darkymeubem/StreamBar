@@ -196,6 +196,13 @@ async function resolveScreen(): Promise<FfmpegSpawnConfig> {
       '-i', `audio=${SCREEN_AUDIO_DEVICE}`,
       '-map', '0:v:0',
       '-map', '1:a:0',
+      // gdigrab e dshow abrem em instantes diferentes (achado real: dshow leva
+      // ~0.6s a mais pra inicializar que gdigrab) e dshow entrega áudio em
+      // lotes, não amostra a amostra — mesmo com -use_wallclock_as_timestamps
+      // nos dois, o encoder AAC via DTS não-monotônico o tempo todo ("Queue
+      // input is backward in time"). aresample=async absorve esse offset/jitter
+      // antes do encoder; first_pts=0 realinha o início dos dois streams.
+      '-af', 'aresample=async=1:min_hard_comp=0.100000:first_pts=0',
       // -level 5.1: desktop composto (múltiplos monitores) pode sair mais largo
       // que 1080p e estourar o teto de macroblocos do 4.2 padrão — achado real
       // (ffmpeg): "frame MB size (206x68) > level limit (8704)" numa captura de

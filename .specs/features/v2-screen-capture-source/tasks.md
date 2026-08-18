@@ -162,6 +162,29 @@ design.md.
 
 ---
 
+### Task 5.6 (achado real durante homologação): `-af aresample=async` no áudio da tela
+
+**Motivo:** com o `-level` corrigido, o mesmo teste real mostrou spam contínuo
+de `Non-monotonic DTS`/`Queue input is backward in time` no áudio — gdigrab e
+dshow abrem com ~0,6s de diferença entre si e dshow entrega áudio em lotes. Ver
+D8 em design.md.
+
+**Files:**
+- Modify: `packages/agent-core/src/ffmpeg/sources.ts` (`-af
+  aresample=async=1:min_hard_comp=0.100000:first_pts=0` em `resolveScreen`)
+- Test: `packages/agent-core/src/ffmpeg/sources.test.ts`
+
+- [x] **Step 1: Teste falhando** — args de `resolveScreen` não incluíam `-af`.
+- [x] **Step 2: Ver falhar; implementar** — filtro adicionado logo após os
+  `-map`, antes de `buildHlsOutputArgs`.
+- [x] **Step 3: Testes verdes** — `pnpm -F @streambar/agent-core test` (62/62),
+  `tsc --noEmit` limpo.
+- [x] **Step 4: Commit** — `fix(screen): aresample=async corrige DTS nao-monotonico entre gdigrab e dshow`
+- [ ] **Step 5 (pendente, requer hardware real):** confirmar no próximo teste
+  que o spam de `Non-monotonic DTS` sumiu ou reduziu drasticamente do log real.
+
+---
+
 ### Task 6: Homologação manual fim-a-fim
 
 Checklist manual (requer Windows real com o driver instalado — não executável por
