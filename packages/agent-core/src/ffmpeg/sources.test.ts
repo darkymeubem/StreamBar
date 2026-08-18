@@ -146,3 +146,46 @@ describe('resolveYouTube (Task 8 — download acompanhado)', () => {
     expect(unlinkMock).toHaveBeenCalled()
   })
 })
+
+const SCREEN_SOURCE: Source = { type: 'screen', url: '' }
+
+describe('resolveScreen (Task 2 — captura de tela + áudio virtual)', () => {
+  it('com o dispositivo de áudio presente, devolve args gdigrab+dshow com -map e sem stdinStream/cleanup', async () => {
+    spawnMock.mockImplementationOnce((..._args: unknown[]) => {
+      const proc = makeFakeProcess()
+      spawnedProcesses.push(proc)
+      queueMicrotask(() => {
+        proc.stderr.emit('data', Buffer.from('"virtual-audio-capturer"\n'))
+        proc.emit('close', 1) // -list_devices sempre sai com código != 0 — não é falha
+      })
+      return proc
+    })
+
+    const cfg = await resolveSource(SCREEN_SOURCE)
+
+    expect(cfg.args).toEqual(expect.arrayContaining([
+      '-f', 'gdigrab', '-framerate', '30', '-use_wallclock_as_timestamps', '1', '-i', 'desktop',
+      '-f', 'dshow', '-use_wallclock_as_timestamps', '1', '-i', 'audio=virtual-audio-capturer',
+      '-map', '0:v:0', '-map', '1:a:0',
+    ]))
+    expect(cfg.args.join(' ')).not.toContain('"') // spawn() sem shell — nunca aspas literais nos args
+    expect(cfg.stdinStream).toBeUndefined()
+    expect(cfg.cleanup).toBeUndefined()
+  })
+
+  it('sem o dispositivo de áudio, rejeita com mensagem citando virtual-audio-capturer e não chega a spawnar o ffmpeg principal', async () => {
+    spawnMock.mockImplementationOnce((..._args: unknown[]) => {
+      const proc = makeFakeProcess()
+      spawnedProcesses.push(proc)
+      queueMicrotask(() => {
+        proc.stderr.emit('data', Buffer.from('"Microphone (Realtek Audio)"\n'))
+        proc.emit('close', 1)
+      })
+      return proc
+    })
+
+    await expect(resolveSource(SCREEN_SOURCE)).rejects.toThrow(/virtual-audio-capturer/)
+    // Só o preflight foi spawnado — o ffmpeg principal (com os args de HLS) nunca rodou.
+    expect(spawnMock).toHaveBeenCalledTimes(1)
+  })
+})

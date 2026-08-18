@@ -144,6 +144,64 @@ async function resolveYouTube(source: Source): Promise<FfmpegSpawnConfig> {
 }
 
 // ---------------------------------------------------------------------------
+// Screen capture resolver — gdigrab (vídeo) + dshow (áudio via driver virtual)
+//
+// Sem processo auxiliar próprio (diferente de resolveYouTube): gdigrab/dshow já
+// são inputs nativos do ffmpeg, então os args entram direto no processo
+// principal — mesmo padrão de resolveIPTV/resolveFile (D1, design.md).
+//
+// Áudio é obrigatório (decisão de produto — RF8 do spec): exige o dispositivo
+// dshow virtual-audio-capturer (driver "screen-capture-recorder", ver
+// README.md). O preflight abaixo confirma que ele existe ANTES de devolver o
+// config — se não existir, lança aqui, antes de qualquer spawn('ffmpeg', ...)
+// do processo principal, então nunca entra no watchdog de restart de
+// manager.ts (D2/D3, design.md) — evita mascarar um problema de instalação
+// atrás de um crash-loop.
+// ---------------------------------------------------------------------------
+
+const SCREEN_AUDIO_DEVICE = 'virtual-audio-capturer'
+
+/**
+ * `-list_devices true -f dshow -i dummy` sempre sai com código != 0 — é
+ * comportamento normal do ffmpeg pra esse flag, não indica falha. Por isso
+ * lemos o stderr acumulado no 'close' em vez do exit code.
+ */
+function listDshowDevices(): Promise<string> {
+  return new Promise((resolve) => {
+    const proc = spawn('ffmpeg', ['-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'])
+    let stderr = ''
+    proc.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString() })
+    proc.on('close', () => resolve(stderr))
+    proc.on('error', () => resolve(''))
+  })
+}
+
+async function resolveScreen(): Promise<FfmpegSpawnConfig> {
+  const devices = await listDshowDevices()
+  if (!devices.includes(SCREEN_AUDIO_DEVICE)) {
+    throw new Error(
+      `Dispositivo de áudio virtual "${SCREEN_AUDIO_DEVICE}" não encontrado. ` +
+      'Instale o driver screen-capture-recorder (ver README.md, seção "Tela do PC ' +
+      'como fonte") e tente novamente.',
+    )
+  }
+  return {
+    args: [
+      '-f', 'gdigrab',
+      '-framerate', '30',
+      '-use_wallclock_as_timestamps', '1', // gdigrab e dshow são relógios independentes — sem isso, áudio deriva do vídeo (D5)
+      '-i', 'desktop',
+      '-f', 'dshow',
+      '-use_wallclock_as_timestamps', '1',
+      '-i', `audio=${SCREEN_AUDIO_DEVICE}`,
+      '-map', '0:v:0',
+      '-map', '1:a:0',
+      ...buildHlsOutputArgs('transcode'),
+    ],
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Public entry point
 // ---------------------------------------------------------------------------
 
@@ -154,6 +212,9 @@ export async function resolveSource(source: Source): Promise<FfmpegSpawnConfig> 
   }
   if (source.type === 'file') {
     return resolveFile(source)
+  }
+  if (source.type === 'screen') {
+    return resolveScreen()
   }
   return resolveIPTV(source)
 }
