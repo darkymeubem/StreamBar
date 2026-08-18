@@ -136,12 +136,19 @@ export function createServer(port: number): AgentCoreServer {
               return
             }
             const { type, url: sourceUrl } = parsed as Record<string, unknown>
-            if (type !== 'iptv' && type !== 'youtube' && type !== 'file') {
+            if (type !== 'iptv' && type !== 'youtube' && type !== 'file' && type !== 'screen') {
               res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
-              res.end(JSON.stringify({ error: 'type must be iptv, youtube or file' }))
+              res.end(JSON.stringify({ error: 'type must be iptv, youtube, file or screen' }))
               return
             }
-            if (typeof sourceUrl !== 'string' || sourceUrl.trim() === '') {
+            if (typeof sourceUrl !== 'string') {
+              res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
+              res.end(JSON.stringify({ error: 'url must be a string' }))
+              return
+            }
+            // 'screen' (Tela do PC) não tem URL — captura o desktop local direto.
+            // Os outros três tipos continuam exigindo uma URL/caminho não-vazio.
+            if (type !== 'screen' && sourceUrl.trim() === '') {
               res.writeHead(400, { ...CORS_HEADERS, 'Content-Type': 'application/json' })
               res.end(JSON.stringify({ error: 'url must be a non-empty string' }))
               return

@@ -1,4 +1,4 @@
-export interface Source { type: 'iptv' | 'youtube' | 'file'; url: string }
+export interface Source { type: 'iptv' | 'youtube' | 'file' | 'screen'; url: string }
 
 export type SignageEvent =
   | { action: 'show_promo'; title: string; description: string; price?: string }

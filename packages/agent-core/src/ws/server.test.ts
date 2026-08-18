@@ -351,6 +351,35 @@ describe('createServer', () => {
     expect(ffmpegManager.start).not.toHaveBeenCalled()
   })
 
+  it('POST /api/source with type screen and empty url returns 200 (Tela do PC não exige URL)', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode, body } = await httpPost(
+      `http://127.0.0.1:${port}/api/source`,
+      JSON.stringify({ type: 'screen', url: '' }),
+    )
+
+    expect(statusCode).toBe(200)
+    expect(JSON.parse(body)).toEqual({ ok: true })
+    expect(ffmpegManager.start).toHaveBeenCalledWith({ type: 'screen', url: '' })
+  })
+
+  it('POST /api/source with type screen and missing url still returns 400 (campo obrigatório, mesmo vazio)', async () => {
+    server = createServer(0)
+    await waitListening(server)
+
+    const port = getPort(server)
+    const { statusCode } = await httpPost(
+      `http://127.0.0.1:${port}/api/source`,
+      JSON.stringify({ type: 'screen' }),
+    )
+
+    expect(statusCode).toBe(400)
+    expect(ffmpegManager.start).not.toHaveBeenCalled()
+  })
+
   // --- POST /api/stop ---
 
   it('POST /api/stop returns 200 { ok: true } and calls ffmpegManager.stop', async () => {
