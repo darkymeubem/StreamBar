@@ -77,6 +77,39 @@ curl -X POST http://localhost:8080/api/signage \
 curl -X POST http://localhost:8080/api/stop
 ```
 
+## Tela do PC como fonte (opcional)
+
+Transmite a tela do próprio servidor (o Windows que roda o `agent-core`/
+`StreamBar.exe`) como uma quarta fonte, ao lado de YouTube/IPTV/arquivo — útil
+quando o conteúdo já está sendo exibido localmente (um site, um app desktop, um
+placar) e não existe como URL nem arquivo. Ver
+`.specs/features/v2-screen-capture-source/spec.md` para requisitos e decisões.
+
+Diferente das outras três fontes, exige um passo de instalação manual **uma
+única vez**, antes da primeira transmissão:
+
+1. Baixe e instale o **screen-capture-recorder**
+   (https://github.com/rdp/screen-capture-recorder-to-video-windows-free/releases) —
+   ele registra um dispositivo de áudio virtual chamado `virtual-audio-capturer`
+   que espelha todo o áudio do sistema (gratuito, sem passo de "definir como
+   dispositivo padrão").
+2. Reinicie o `agent-core`/`StreamBar.exe` se ele já estava rodando.
+3. No painel, clique "🖥️ Tela do PC" — sem preencher a URL.
+
+```bash
+# Equivalente via curl, sem passar pelo painel:
+curl -X POST http://localhost:8080/api/source \
+  -H "Content-Type: application/json" \
+  -d '{"type":"screen","url":""}'
+```
+
+Se o driver não estiver instalado, a transmissão não inicia e o erro real
+(citando `virtual-audio-capturer`) aparece no console do servidor.
+
+> **Limitação conhecida (v1):** captura sempre o monitor primário / desktop
+> composto inteiro — sem seletor de monitor. Cursor do mouse aparece na
+> transmissão (comportamento padrão, decisão consciente).
+
 ## Build completo
 
 ```bash

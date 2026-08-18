@@ -102,3 +102,28 @@ mpv <URL> \
 | FFmpeg fecha imediatamente | pipe stdin fechado | verificar se yt-dlp está vivo |
 | Multicast não chega nas TVs | AP Isolation ON | verificar roteador |
 | Alto dessync entre telas | TCP unicast em vez de UDP | confirmar que está usando multicast |
+
+---
+
+## Addendum (v2) — Captura de tela + áudio virtual
+
+Ver `packages/agent-core/src/ffmpeg/sources.ts` (`resolveScreen`) para o padrão
+real e atualizado — este arquivo documenta majoritariamente a V1 abandonada
+(multicast/MQTT), não seguir o resto como referência de padrão ffmpeg (a
+referência atual é `sources.ts`/`hls/output.ts`, arquitetura HLS do v2).
+
+```
+-f gdigrab -framerate 30 -use_wallclock_as_timestamps 1 -i desktop
+-f dshow -use_wallclock_as_timestamps 1 -i audio=virtual-audio-capturer
+-map 0:v:0 -map 1:a:0
+```
+
+- `-use_wallclock_as_timestamps 1` em **ambos** os inputs — `gdigrab` e `dshow`
+  são relógios independentes; sem isso, áudio e vídeo divergem (drift) em
+  transmissões longas.
+- `spawn()` roda sem shell (`manager.ts`) — nunca incluir aspas literais nos
+  args do dshow (`audio=virtual-audio-capturer`, sem aspas).
+- Preflight obrigatório antes de spawnar o ffmpeg principal:
+  `ffmpeg -list_devices true -f dshow -i dummy`, checar `virtual-audio-capturer`
+  no stderr acumulado (exit code sempre != 0 pra esse flag, não é indicador de
+  falha).
