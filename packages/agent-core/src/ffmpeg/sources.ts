@@ -196,7 +196,11 @@ async function resolveScreen(): Promise<FfmpegSpawnConfig> {
       '-i', `audio=${SCREEN_AUDIO_DEVICE}`,
       '-map', '0:v:0',
       '-map', '1:a:0',
-      ...buildHlsOutputArgs('transcode'),
+      // -level 5.1: desktop composto (múltiplos monitores) pode sair mais largo
+      // que 1080p e estourar o teto de macroblocos do 4.2 padrão — achado real
+      // (ffmpeg): "frame MB size (206x68) > level limit (8704)" numa captura de
+      // 3286x1080. IPTV/arquivo continuam em 4.2 (buildHlsOutputArgs default).
+      ...buildHlsOutputArgs('transcode', '5.1'),
     ],
   }
 }

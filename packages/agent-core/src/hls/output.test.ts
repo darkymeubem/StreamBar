@@ -39,4 +39,16 @@ describe('hls output', () => {
     expect(args[args.indexOf('-force_key_frames') + 1]).toBe('expr:gte(t,n_forced*2)')
     expect(args[args.indexOf('-sc_threshold') + 1]).toBe('0')
   })
+
+  it('modo transcode usa -level 4.2 por padrão (IPTV/arquivo, achado real: nível maior aceita mas alguns decoders de hardware exigem o nível certo)', () => {
+    const args = buildHlsOutputArgs('transcode')
+    expect(args[args.indexOf('-level') + 1]).toBe('4.2')
+  })
+
+  it('aceita um nível customizado (achado real: captura de tela multi-monitor excede o limite de macroblocos do nível 4.2)', () => {
+    // ffmpeg real, captura de tela 3286x1080 (2 monitores): "frame MB size (206x68) >
+    // level limit (8704)" com -level 4.2. Screen capture (sources.ts) passa '5.1'.
+    const args = buildHlsOutputArgs('transcode', '5.1')
+    expect(args[args.indexOf('-level') + 1]).toBe('5.1')
+  })
 })

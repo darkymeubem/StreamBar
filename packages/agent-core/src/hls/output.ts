@@ -17,8 +17,14 @@ export function prepareHlsDir(): void {
  * Args de SAÍDA do ffmpeg para HLS.
  * 'copy'      → fonte já é H.264 dentro do teto (YouTube avc1): sem transcodificar.
  * 'transcode' → IPTV/desconhecido: libx264 high@4.2 aguenta 1080p60 (RNF5).
+ *
+ * `level` (default '4.2') é customizável pro caso de captura de tela: monitores
+ * múltiplos fazem o gdigrab devolver um frame mais largo que 1080p (desktop
+ * composto), e 4.2 tem um teto de macroblocos por frame que esse frame estoura
+ * — achado real (ffmpeg): "frame MB size (206x68) > level limit (8704)" numa
+ * captura de 3286x1080. IPTV/arquivo continuam em 4.2 (não mudam de largura).
  */
-export function buildHlsOutputArgs(video: 'copy' | 'transcode'): string[] {
+export function buildHlsOutputArgs(video: 'copy' | 'transcode', level = '4.2'): string[] {
   const videoArgs =
     video === 'copy'
       ? ['-c:v', 'copy']
@@ -29,7 +35,7 @@ export function buildHlsOutputArgs(video: 'copy' | 'transcode'): string[] {
           // que o profile "high" rejeita (validado com ffmpeg real: "high profile doesn't support 4:4:4").
           '-pix_fmt', 'yuv420p',
           '-profile:v', 'high',
-          '-level', '4.2',
+          '-level', level,
           '-maxrate', getMaxrate(),
           '-bufsize', getBufsize(),
           // Keyframe forçado a cada 2s (independente do fps/GOP da fonte) — sem isso

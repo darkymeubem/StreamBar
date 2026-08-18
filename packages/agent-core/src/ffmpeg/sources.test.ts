@@ -169,6 +169,9 @@ describe('resolveScreen (Task 2 — captura de tela + áudio virtual)', () => {
       '-map', '0:v:0', '-map', '1:a:0',
     ]))
     expect(cfg.args.join(' ')).not.toContain('"') // spawn() sem shell — nunca aspas literais nos args
+    // Nível 5.1 (não o 4.2 padrão do IPTV/arquivo) — desktop composto multi-monitor
+    // pode estourar o teto de macroblocos do 4.2 (achado real, ver hls/output.ts).
+    expect(cfg.args[cfg.args.indexOf('-level') + 1]).toBe('5.1')
     expect(cfg.stdinStream).toBeUndefined()
     expect(cfg.cleanup).toBeUndefined()
   })

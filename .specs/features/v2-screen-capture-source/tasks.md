@@ -138,6 +138,30 @@ sem bloquear as Tasks 1–4.
 
 ---
 
+### Task 5.5 (achado real durante homologação): `-level` customizável em `buildHlsOutputArgs`
+
+**Motivo:** primeiro teste real (máquina com 2 monitores) mostrou
+`frame MB size (206x68) > level limit (8704)` no ffmpeg — desktop composto
+multi-monitor estoura o teto de macroblocos do `-level 4.2` fixo. Ver D7 em
+design.md.
+
+**Files:**
+- Modify: `packages/agent-core/src/hls/output.ts` (`buildHlsOutputArgs(video,
+  level = '4.2')`)
+- Modify: `packages/agent-core/src/ffmpeg/sources.ts` (`resolveScreen` passa `'5.1'`)
+- Test: `packages/agent-core/src/hls/output.test.ts`,
+  `packages/agent-core/src/ffmpeg/sources.test.ts`
+
+- [x] **Step 1: Teste falhando** — `buildHlsOutputArgs('transcode', '5.1')`
+  ainda devolvia `-level 4.2` (parâmetro ignorado).
+- [x] **Step 2: Ver falhar; implementar** — segundo parâmetro opcional,
+  default `'4.2'` preserva IPTV/arquivo; `resolveScreen` passa `'5.1'`.
+- [x] **Step 3: Testes verdes** — `pnpm -F @streambar/agent-core test` (62/62),
+  `tsc --noEmit` limpo.
+- [x] **Step 4: Commit** — `fix(screen): -level 5.1 para captura de tela multi-monitor`
+
+---
+
 ### Task 6: Homologação manual fim-a-fim
 
 Checklist manual (requer Windows real com o driver instalado — não executável por
@@ -154,4 +178,10 @@ mim neste ambiente):
   confirmar que o watchdog reinicia sozinho (`MAX_RESTARTS=3`).
 - [ ] Trocar de "Tela do PC" para YouTube e de volta → confirmar sem processos
   ffmpeg órfãos (`tasklist | findstr ffmpeg` deve mostrar só 1).
+- [x] **(achado real, Task 5.5)** Máquina com múltiplos monitores → confirmar
+  que o ffmpeg não acusa mais `frame MB size > level limit` com `-level 5.1`.
+- [ ] Numa **TV box real** (não Chrome desktop): confirmar que o decoder de
+  hardware aceita `-level 5.1` — decoders de hardware baratos às vezes têm
+  suporte pior a níveis altos que decoders de software; se travar, considerar
+  limitar a captura a um monitor único em vez de subir o nível ainda mais.
 - [ ] Atualizar `STATE.md`; commit final — `docs: homologacao v2-screen-capture-source`.
