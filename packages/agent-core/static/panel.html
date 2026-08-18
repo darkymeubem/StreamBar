@@ -93,6 +93,9 @@
         <span style="font-size:18px;">📺</span> IPTV
       </button>
     </div>
+    <button id="btnScreen" style="background:#1c1c1c; border:2px solid #262626; border-radius:9px; padding:11px; cursor:pointer; color:#fff; font-size:15px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:7px;">
+      <span style="font-size:18px;">🖥️</span> Tela do PC
+    </button>
     <button id="btnStop" style="background:#150707; border:2px solid #3a1212; border-radius:9px; padding:10px; cursor:pointer; color:#ff4545; font-size:14px; font-weight:800; letter-spacing:1.5px; text-transform:uppercase; display:flex; align-items:center; justify-content:center; gap:8px;">
       <span style="font-size:18px;">⏹</span> Parar Transmissão
     </button>
@@ -213,6 +216,10 @@ function startSource(type) {
 }
 $('btnYoutube').onclick = () => startSource('youtube');
 $('btnIptv').onclick = () => startSource('iptv');
+// 'Tela do PC' não passa por startSource() — não tem URL pra colar, então não
+// deve cair no guard de srcUrl vazia. Requer o driver de áudio virtual
+// instalado (ver README.md); sem ele, a fonte não inicia (RF9).
+$('btnScreen').onclick = () => api('/api/source', { type: 'screen', url: '' }).then(() => toast('Transmitindo Tela do PC'));
 $('btnStop').onclick = () => api('/api/stop').then(() => toast('Transmissão parada'));
 
 // --- Promos ---
@@ -329,7 +336,7 @@ document.querySelectorAll('.qualityBtn').forEach((btn) => {
 });
 
 // --- Status polling ---
-const SOURCE_LABELS = { youtube: 'YouTube', iptv: 'IPTV' };
+const SOURCE_LABELS = { youtube: 'YouTube', iptv: 'IPTV', screen: 'Tela do PC' };
 const STATUS_TEXT = { idle: 'INATIVO', starting: 'INICIANDO', streaming: 'AO VIVO', error: 'ERRO' };
 const STATUS_COLOR = { idle: '#555', starting: '#f5c518', streaming: '#cc0a0a', error: '#cc0a0a' };
 
@@ -348,7 +355,7 @@ async function poll() {
     // Source
     if (s.source) {
       $('sourceBadge').textContent = SOURCE_LABELS[s.source.type] || s.source.type.toUpperCase();
-      $('sourceLabel').textContent = s.source.url;
+      $('sourceLabel').textContent = s.source.type === 'screen' ? 'Tela do PC' : s.source.url;
       $('sourceSub').innerHTML = '<span>📡</span><span>Transmitindo em ' + n + (n === 1 ? ' tela' : ' telas') + '</span>';
     } else {
       $('sourceBadge').textContent = '';
