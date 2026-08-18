@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import path from 'node:path'
 import { createServer } from './ws/server.js'
 import { ffmpegManager } from './ffmpeg/manager.js'
+import { startPotServer } from './ffmpeg/pot-server.js'
 import { openBrowser } from './launcher.js'
 import { getLanIp } from './net.js'
 
@@ -22,6 +23,11 @@ ytdlpUpdate.stderr.on('data', (chunk: Buffer) => {
 ytdlpUpdate.on('error', (err: Error) => {
   console.error(`[yt-dlp -U] falhou ao executar: ${err.message} — yt-dlp está instalado e no PATH?`)
 })
+
+// PO Token provider pro client 'mweb' do yt-dlp (ver ffmpeg/sources.ts e
+// ffmpeg/pot-server.ts) — sem ele, fontes YouTube falham. Best-effort: se não
+// estiver instalado, loga aviso e o resto do app sobe normal.
+const potServer = startPotServer()
 
 // Sem top-level await: o build empacotado (esbuild --format=cjs, pro pkg)
 // não aceita — CJS não suporta await de nível superior.
@@ -51,6 +57,7 @@ async function main(): Promise<void> {
 
   const shutdown = async (): Promise<void> => {
     await ffmpegManager.stop()
+    potServer?.kill('SIGTERM')
     await server.close()
     process.exit(0)
   }

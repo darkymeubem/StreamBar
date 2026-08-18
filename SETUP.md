@@ -85,15 +85,68 @@ sudo chmod +x /usr/local/bin/yt-dlp
 yt-dlp --version
 ```
 
-**Windows (PowerShell como admin):**
+**Windows:**
+
+Instale em pasta gravável pelo usuário, **não** em `Program Files`/`System32` — o
+agent-core roda `yt-dlp -U` sozinho no boot (ver abaixo), e escrever em pasta
+de sistema exige admin. Sem isso o auto-update falha silenciosamente e o
+binário fica parado, o que foi a causa raiz de uma falha real (achado
+2026-08: `yt-dlp` desatualizado não sabia lidar com PO Token, ver seção
+seguinte).
+
 ```powershell
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\yt-dlp-bin"
 Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" `
-    -OutFile "C:\Windows\System32\yt-dlp.exe"
+    -OutFile "$env:LOCALAPPDATA\yt-dlp-bin\yt-dlp.exe"
+# adicione $env:LOCALAPPDATA\yt-dlp-bin ao PATH do usuário
 yt-dlp --version
 ```
 
 > **Importante:** o yt-dlp quebra com frequência quando o YouTube muda sua API.  
 > Antes de investigar erros de stream do YouTube, sempre rode: `yt-dlp -U`
+
+---
+
+### bgutil-ytdlp-pot-provider (PO Token — YouTube)
+
+> **Ambiente:** dev + prod · **Agente:** servidor
+
+Desde ago/2026 o YouTube passou a exigir PO Token (proof-of-origin) pra
+liberar download real de mídia em quase todo client do yt-dlp — sem isso,
+mesmo com `yt-dlp -U` em dia, toda fonte YouTube falha com `HTTP Error 403`
+(achado real, ver `.specs/project/DECISIONS.md`). O agent-core usa o client
+`mweb` (ver `packages/agent-core/src/ffmpeg/sources.ts`), que só funciona com
+esse provider rodando localmente — ele resolve o desafio BotGuard e serve
+tokens pro yt-dlp via HTTP em `:4416`.
+
+**1. Servidor (Node.js ≥ 20 — já é dependência do projeto):**
+```powershell
+git clone --single-branch --branch 1.3.1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git "$HOME\bgutil-ytdlp-pot-provider"
+cd "$HOME\bgutil-ytdlp-pot-provider\server"
+npm ci
+npx tsc
+```
+Não precisa iniciar manualmente — `packages/agent-core/src/ffmpeg/pot-server.ts`
+sobe `node build/main.js` sozinho no boot do agent-core (mesmo padrão do
+`yt-dlp -U`), lendo o caminho padrão `%USERPROFILE%\bgutil-ytdlp-pot-provider\server`
+(sobrescrevível via env var `POT_SERVER_DIR`). Se a pasta não existir, o boot
+loga um aviso e segue sem quebrar — só fontes YouTube ficam indisponíveis.
+
+**2. Plugin do yt-dlp (passo manual, uma vez por máquina):**
+```powershell
+New-Item -ItemType Directory -Force "$env:APPDATA\yt-dlp\plugins"
+Invoke-WebRequest -Uri "https://github.com/Brainicism/bgutil-ytdlp-pot-provider/releases/download/1.3.1/bgutil-ytdlp-pot-provider.zip" `
+    -OutFile "$env:APPDATA\yt-dlp\plugins\bgutil-ytdlp-pot-provider.zip"
+```
+O zip vai direto pra pasta de plugins — **não extrair**. Confirme com
+`yt-dlp -v --simulate <url-youtube>` e procure `PO Token Providers: bgutil:http-...`
+na saída.
+
+> **Nota de packaging:** o `bgutil-ytdlp-pot-provider` tem dependência nativa
+> (`canvas`) pesada demais pra vendorizar no repo ou empacotar dentro do
+> `StreamBar.exe` — por isso é instalado à parte, como ffmpeg/yt-dlp. Máquinas
+> de produção (TV boxes/servidor do bar) precisam desse passo 1 uma vez na
+> instalação.
 
 ---
 

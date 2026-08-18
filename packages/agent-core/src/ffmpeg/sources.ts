@@ -99,6 +99,18 @@ async function resolveYouTube(source: Source): Promise<FfmpegSpawnConfig> {
   const ytdlp = spawn(
     'yt-dlp',
     [
+      // YouTube passou a exigir PO Token (proof-of-origin) pra liberar o
+      // download real de mídia em quase todo client — sem isso o client
+      // default (android_vr) dá 403 mesmo com yt-dlp atualizado (achado
+      // real, 2026-08). 'mweb' é o único client que: (a) o provider de PO
+      // Token local (bgutil-ytdlp-pot-provider, ver SETUP.md) sabe gerar
+      // token pra ele, e (b) não cai no muro do SABR-only que o client
+      // 'web' tomou. Exige o provider rodando em :4416 — sem ele, mweb
+      // falha por PO Token ausente igual os outros.
+      '--extractor-args', 'youtube:player_client=mweb',
+      // Assinatura/"n challenge" do player da mweb exige resolver JS —
+      // usa o node do PATH (mesmo runtime do agent-core, sem binário extra).
+      '--js-runtimes', 'node',
       '-f', 'best[ext=mp4][vcodec^=avc1]/18/best[ext=mp4]/best',
       '--no-part',
       '-o', tmpFile,
@@ -107,18 +119,38 @@ async function resolveYouTube(source: Source): Promise<FfmpegSpawnConfig> {
     { cwd: os.tmpdir() },
   )
 
+  // yt-dlp é barulhento em stderr (warnings de formato, progresso) mesmo em
+  // execuções bem-sucedidas — por isso não logamos linha a linha. Mas guardamos
+  // as últimas linhas pra despejar no close handler quando falhar de verdade;
+  // sem isso, um exit code != 0 não dizia *por que* (ex.: extractor quebrado,
+  // vídeo indisponível, geo-bloqueio).
+  const STDERR_TAIL_LINES = 20
+  const stderrTail: string[] = []
+  let stderrBuf = ''
+
   let ytdlpAlive = true
   ytdlp.on('close', (code) => {
     ytdlpAlive = false
     if (code !== 0 && code !== null) {
+      const tail = stderrTail.join('\n')
       console.error(`[sources] yt-dlp exited with code=${code} — run yt-dlp -U if this persists`)
+      if (tail) console.error(`[sources] yt-dlp stderr (últimas ${stderrTail.length} linhas):\n${tail}`)
     }
   })
   ytdlp.on('error', (err: Error) => {
     ytdlpAlive = false
     console.error(`[sources] yt-dlp spawn error: ${err.message}`)
   })
-  ytdlp.stderr.on('data', () => { /* suppress noisy warnings — close handler logs on real failure */ })
+  ytdlp.stderr.on('data', (chunk: Buffer) => {
+    stderrBuf += chunk.toString()
+    const lines = stderrBuf.split('\n')
+    stderrBuf = lines.pop() ?? ''
+    for (const line of lines) {
+      if (!line.trim()) continue
+      stderrTail.push(line)
+      if (stderrTail.length > STDERR_TAIL_LINES) stderrTail.shift()
+    }
+  })
 
   const killYtdlpAndUnlink = async (): Promise<void> => {
     if (ytdlpAlive) ytdlp.kill('SIGTERM')

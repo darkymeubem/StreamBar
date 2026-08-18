@@ -33,10 +33,30 @@ export interface ControlHandle {
   close(): void
 }
 
+/**
+ * `crypto.randomUUID()` só existe em secure context (HTTPS ou localhost).
+ * As TVs abrem `/tv` via IP na LAN sobre HTTP puro — contexto inseguro —
+ * então `randomUUID` é `undefined` ali e precisa desse fallback manual.
+ * `crypto.getRandomValues`, ao contrário de `randomUUID`, não é restrito
+ * a secure context.
+ */
+function generateUuidV4(): string {
+  const bytes = new Uint8Array(16)
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256)
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40 // versão 4
+  bytes[8] = (bytes[8] & 0x3f) | 0x80 // variante RFC 4122
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
 function getOrCreateId(): string {
   let id = localStorage.getItem(ID_KEY)
   if (!id) {
-    id = crypto.randomUUID()
+    id = generateUuidV4()
     localStorage.setItem(ID_KEY, id)
   }
   return id

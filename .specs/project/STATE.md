@@ -6,9 +6,15 @@
 > fica preservado no git (`git log main` / commits antigos deste arquivo).
 
 ## Última Modificação
-- **Data:** 05 de Agosto de 2026
+- **Data:** 17 de Agosto de 2026
 - **Branch:** `v2`
 - **Status Geral:** Executando o plano `.specs/features/v2-hls-broadcast/tasks.md` (12 tasks). **Tasks 1–11 concluídas e commitadas**, só falta a **Task 12 (homologação de campo)**, que exige hardware real (PC + TV boxes Android) indisponível em todas as sessões até agora.
+
+## Sessão 17/08/2026 — dois bugs reais achados e corrigidos (fora do plano de tasks)
+1. **`crypto.randomUUID is not a function` no receiver (`web-receiver`).** `crypto.randomUUID()` só existe em secure context (HTTPS/localhost); as TVs abrem `/tv` via IP na LAN sobre HTTP puro. Corrigido com UUID v4 manual sobre `crypto.getRandomValues` (não é secure-context-gated) em `ws-client.ts`. Bundle rebuildado.
+2. **Fontes YouTube 100% quebradas — `HTTP Error 403` em todo vídeo.** YouTube passou a exigir PO Token (proof-of-origin) em quase todo client do yt-dlp (rollout ago/2026, não é falha de um vídeo específico — testado contra múltiplos). Ver **ADR 004** em `DECISIONS.md` pra decisão completa. Resumo: `sources.ts` passou a usar client `mweb` + `--js-runtimes node`; nova dependência externa `bgutil-ytdlp-pot-provider` (servidor local :4416, auto-gerenciado pelo `agent-core` via `src/ffmpeg/pot-server.ts`, best-effort no boot) + plugin do yt-dlp (instalação manual única, ver `SETUP.md`). Validado ponta a ponta: download real, HLS produzindo segmentos, TV real conectada consumindo o stream.
+   - Bônus: `sources.ts` também não logava mais o stderr real do yt-dlp em falha (só o exit code) — corrigido, guarda as últimas 20 linhas e despeja no erro.
+   - **Pendência nova para a Task 12/12:** a homologação de campo agora também depende de instalar o `bgutil-ytdlp-pot-provider` na máquina de produção antes de testar fontes YouTube — não está no checklist original de `tasks.md`, adicionar antes de rodar.
 
 ## Onde retomar
 
@@ -41,7 +47,7 @@ só rodar os testes de campo e registrar o resultado.
 1. **Checkpoint de campo da Task 3** — hls.js numa TV box Android real via kiosk browser. Bloqueante por design do plano: se falhar aqui, é preciso voltar ao design. **Este é o item mais importante a validar antes de considerar o projeto pronto.**
 2. **Sincronia entre TVs reais** (Task 7, critério nº 3) — só validado localmente via unit tests da lógica pura.
 3. **YouTube 35+ min** (Task 8, critério nº 2) — só validado com vídeo curto (19s); o mecanismo que causava truncagem na V1 foi eliminado pela troca de arquitetura + o bug de backpressure corrigido, mas falta a validação formal de duração longa.
-4. **`StreamBar.exe` em campo** — duplo clique real, box tocando, "matar e reabrir → TVs voltam sozinhas" (critério nº 4) nunca testados.
+4. **`StreamBar.exe` em campo** — duplo clique real, box tocando, "matar e reabrir → TVs voltam sozinhas" (critério nº 4) nunca testados. Agora também depende do `bgutil-ytdlp-pot-provider` instalado à parte (ver ADR 004) — não vendorizado no exe empacotado, precisa ser instalado manualmente na máquina antes do teste.
 5. **Homologação completa** (Task 12) — checklist de campo nunca executado nesta arquitetura.
 
 ## Próximos passos imediatos
